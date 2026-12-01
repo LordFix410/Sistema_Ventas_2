@@ -2,6 +2,12 @@
 
 Aplicación web local hecha con ASP.NET Core 5.0.
 
+## Base de datos
+
+`query.sql` dentro de esta carpeta es un complemento, no una instalación independiente. Primero debe existir la base Forms creada con el `query.sql` de la raíz. Este complemento agrega cierres, depósitos, bancos, transferencias, salidas bancarias y conciliación web; no crea la base ni cambia el login de SQL.
+
+Para una instalación nueva solo Forms, ejecuta únicamente el `query.sql` de la raíz. Para una instalación nueva completa, ejecuta únicamente `instalacion_completa.sql` de la raíz. No ejecutes el complemento por separado después del script completo.
+
 ## Ejecutar
 
 Desde esta carpeta, ejecutá `dotnet run`. La aplicación escucha en `http://0.0.0.0:5170` para aceptar conexiones de la red local. `global.json` fija el SDK 5.0.408 para este proyecto.
@@ -34,7 +40,7 @@ La página `productos.html` busca la cuenta activa de `dbo.USUARIO` por contrase
 
 El formulario crea productos mediante `dbo.sp_RegistrarProducto`. El stock queda en cero; no registra entradas de inventario. La navegación incluye mantenimiento de categorías, grupos de productos y grupos de proveedores. Los grupos de proveedor se asocian a proveedores ya registrados. Los límites mínimo y máximo se comparten por grupo de productos; los productos sin grupo guardan sus límites individuales.
 
-Si la base se creó antes de esta página y al guardar aparece el error SQL 8144, ejecutá una vez `migracion_sp_registrar_producto.sql` sobre `DBSISTEMA_VENTA`. Actualiza solo el procedimiento de registro existente y conserva los datos.
+Si una base existente devuelve el error SQL 8144, el procedimiento guardado no coincide con la versión de la aplicación. No ejecutes un script de instalación limpia sobre esa base: primero hay que preparar una migración para su versión exacta.
 
 El sitio está en `wwwroot`. Los estilos y scripts están separados en `wwwroot/css` y `wwwroot/js`. La API local recibe archivos ZIP en `POST /api/images/unpack-zip`.
 
@@ -48,6 +54,6 @@ El escaneo requiere HTTPS, permiso de cámara y un navegador móvil que implemen
 
 ## Fotografías de productos
 
-Al crear un producto desde `productos.html`, se puede tomar o elegir una foto JPG/PNG de hasta 5 MB. El servidor la guarda en `DOTNET/imagenes/productos` (o en la ruta indicada por `ProductImages__Path`) y la publica bajo `/imagenes/productos/...`. La carpeta se crea al iniciar el servidor y se mantiene fuera de `publicado`, para que una nueva publicación no borre las fotografías. Windows Forms manda las fotos mediante `POST /api/productos/imagenes` y las descarga desde `/imagenes/...`; el resto de los datos del producto sigue guardándose directamente desde la aplicación en SQL Server. Forms determina el host del servicio web usando el servidor configurado en `conexion.txt`, que debe ser el mismo equipo que aloja ASP.NET. No hay carpeta compartida ni `imagenes_productos.txt`. Incluye `ImagenRuta` y el parámetro correspondiente de `dbo.sp_RegistrarProducto` de la migración de fotografía.
+Al crear un producto desde `productos.html`, se puede tomar o elegir una foto JPG/PNG de hasta 5 MB. El servidor la guarda en `DOTNET/imagenes/productos` (o en la ruta indicada por `ProductImages__Path`) y la publica bajo `/imagenes/productos/...`. La carpeta se crea al iniciar el servidor y se mantiene fuera de `publicado`, para que una nueva publicación no borre las fotografías. Windows Forms manda las fotos mediante `POST /api/productos/imagenes` y las descarga desde `/imagenes/...`; el resto de los datos del producto sigue guardándose directamente desde la aplicación en SQL Server. Forms determina el host del servicio web usando el servidor configurado en `conexion.txt`, que debe ser el mismo equipo que aloja ASP.NET. No hay carpeta compartida ni `imagenes_productos.txt`. La columna `ImagenRuta` y los parámetros de los procedimientos están incluidos en el `query.sql` de la raíz y en `instalacion_completa.sql`; el almacenamiento y servicio de las fotos requieren ejecutar ASP.NET Core.
 
 En la consulta de precios, cada producto escaneado se conserva en una lista hasta quitarlo; volver a escanearlo aumenta su cantidad. El navegador muestra la foto si existe, el nombre, precio, cantidad y la opción para quitar.

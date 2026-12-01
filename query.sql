@@ -1,12 +1,14 @@
 /*
-    INSTALACIÓN LIMPIA: ejecutar este único archivo en SQL Server Management Studio.
-    Crea DBSISTEMA_VENTA, estructura, procedimientos y datos iniciales.
-    No lo ejecutes sobre una base ya creada ni contiene DROP DATABASE.
-    Incluye las tablas de obligaciones personales, cierres temporales web y permisos de Finanzas.
-    Al final crea o actualiza el login de aplicación ventas_app2.
-    Ejecutar con una cuenta administradora del servidor SQL.
-    No ejecutar sobre una base ya existente. Para actualizar la conciliación y los cierres web
-    en una base existente, usa DOTNET/migracion_finanzas_web.sql después de las migraciones base.
+    INSTALACIÓN LIMPIA DE WINDOWS FORMS.
+    Crea DBSISTEMA_VENTA, sus tablas, procedimientos y datos iniciales para Forms.
+    Incluye la lista de páginas y permisos web que Forms administra, porque se guardan
+    desde Usuarios, y las tablas financieras base que usa Forms. No incluye los cierres
+    temporales, bancos, depósitos por lote ni conciliaciones del módulo ASP.NET Core.
+    `ImagenRuta` queda como campo opcional que Forms necesita; subir y servir fotografías
+    requiere ejecutar también el servicio ASP.NET Core de DOTNET.
+    Ejecuta con una cuenta administradora de SQL Server. No usar sobre una base existente.
+    Para habilitar la web después, ejecuta una vez DOTNET/query.sql.
+    Para instalar Forms y web desde cero con un solo archivo, usa instalacion_completa.sql.
 */
 
 create database DBSISTEMA_VENTA
@@ -371,20 +373,6 @@ CREATE TABLE FIN_MOVIMIENTO(
 )
 go
 
--- Ajustes manuales de conciliación: no alteran las ventas ni el reparto 1.61.
-CREATE TABLE FIN_AJUSTE_CUENTA_TEMPORAL(
-    IdAjuste bigint primary key identity(1,1),
-    Clave varchar(80) not null unique,
-    Cuenta varchar(15) not null,
-    Monto decimal(12,2) not null,
-    Concepto varchar(250) not null,
-    Fecha datetime2(0) not null constraint DF_FIN_AJUSTE_CUENTA_TEMPORAL_Fecha default(sysdatetime()),
-    IdUsuario int null references USUARIO(IdUsuario),
-    constraint CK_FIN_AJUSTE_CUENTA_TEMPORAL_Cuenta check(Cuenta in ('Capital','Personal')),
-    constraint CK_FIN_AJUSTE_CUENTA_TEMPORAL_Monto check(Monto <> 0)
-)
-go
-
 CREATE TABLE FIN_DEPOSITO(
     IdDeposito int primary key identity(1,1),
     IdCierre int not null references FIN_CIERRE_CAJA(IdCierre),
@@ -397,65 +385,7 @@ CREATE TABLE FIN_DEPOSITO(
 )
 go
 
--- Cierres web temporales mientras termina de cargarse el inventario.
--- El capital es ventas / 1.61 (costo base); la diferencia es ganancia personal.
--- Se registra como saldo asignado, sin crear ventas ni productos.
-CREATE TABLE FIN_CIERRE_TEMPORAL(
-    IdCierreTemporal int primary key identity(1,1),
-    FechaCierre datetime2(0) not null,
-    Ventas decimal(12,2) not null,
-    CapitalAsignado decimal(12,2) not null,
-    PersonalAsignado decimal(12,2) not null,
-    EfectivoInicial decimal(12,2) null,
-    EfectivoContado decimal(12,2) null,
-    SalidasCaja decimal(12,2) null,
-    IdUsuario int null references USUARIO(IdUsuario),
-    FechaRegistro datetime2(0) not null constraint DF_FIN_CIERRE_TEMPORAL_FechaRegistro default(sysdatetime()),
-    constraint CK_FIN_CIERRE_TEMPORAL_Montos check(Ventas >= 0 AND CapitalAsignado >= 0 AND PersonalAsignado >= 0 AND CapitalAsignado + PersonalAsignado = Ventas),
-    constraint CK_FIN_CIERRE_TEMPORAL_Caja check((EfectivoInicial is null AND EfectivoContado is null AND SalidasCaja is null) OR (EfectivoInicial is not null AND EfectivoContado is not null AND SalidasCaja is not null AND EfectivoInicial >= 0 AND EfectivoContado >= 0 AND SalidasCaja >= 0 AND Ventas = EfectivoContado + SalidasCaja - EfectivoInicial))
-)
-go
-CREATE INDEX IX_FIN_CIERRE_TEMPORAL_Fecha ON FIN_CIERRE_TEMPORAL(FechaCierre)
-go
 
--- Depósitos reales con comprobante y usuario de la sesión web autenticada.
-CREATE TABLE FIN_DEPOSITO_TEMPORAL(
-    IdDepositoTemporal int primary key identity(1,1),
-    Cuenta varchar(15) not null,
-    Monto decimal(12,2) not null,
-    Fecha date not null,
-    Comprobante varchar(100) not null,
-    IdUsuario int null references USUARIO(IdUsuario),
-    FechaRegistro datetime2(0) not null constraint DF_FIN_DEPOSITO_TEMPORAL_FechaRegistro default(sysdatetime()),
-    Anulado bit not null constraint DF_FIN_DEPOSITO_TEMPORAL_Anulado default(0),
-    constraint CK_FIN_DEPOSITO_TEMPORAL_Cuenta check(Cuenta in ('Capital','Personal')),
-    constraint CK_FIN_DEPOSITO_TEMPORAL_Monto check(Monto > 0)
-)
-go
-CREATE TABLE FIN_DEPOSITO_TEMPORAL_AUDITORIA(
-    IdAuditoria int primary key identity(1,1),
-    IdDepositoTemporal int not null references FIN_DEPOSITO_TEMPORAL(IdDepositoTemporal),
-    Accion varchar(15) not null,
-    CuentaAnterior varchar(15) not null,
-    MontoAnterior decimal(12,2) not null,
-    FechaAnterior date not null,
-    ComprobanteAnterior varchar(100) not null,
-    CuentaNueva varchar(15) not null,
-    MontoNuevo decimal(12,2) not null,
-    FechaNueva date not null,
-    ComprobanteNuevo varchar(100) not null,
-    Motivo varchar(250) not null,
-    IdUsuario int null references USUARIO(IdUsuario),
-    FechaRegistro datetime2(0) not null constraint DF_FIN_DEPOSITO_TEMPORAL_AUDITORIA_FechaRegistro default(sysdatetime()),
-    constraint CK_FIN_DEPOSITO_TEMPORAL_AUDITORIA_Accion check(Accion in ('Correccion','Anulacion')),
-    constraint CK_FIN_DEPOSITO_TEMPORAL_AUDITORIA_Montos check(MontoAnterior > 0 AND MontoNuevo > 0),
-    constraint CK_FIN_DEPOSITO_TEMPORAL_AUDITORIA_Cuentas check(CuentaAnterior in ('Capital','Personal') AND CuentaNueva in ('Capital','Personal'))
-)
-go
-CREATE INDEX IX_FIN_DEPOSITO_TEMPORAL_AUDITORIA_Deposito ON FIN_DEPOSITO_TEMPORAL_AUDITORIA(IdDepositoTemporal,FechaRegistro)
-go
-CREATE INDEX IX_FIN_DEPOSITO_TEMPORAL_CuentaFecha ON FIN_DEPOSITO_TEMPORAL(Cuenta,Fecha)
-go
 
 CREATE INDEX IX_FIN_CIERRE_Fecha ON FIN_CIERRE_CAJA(FechaCierre)
 go
@@ -1099,7 +1029,8 @@ INSERT dbo.PAGINA_WEB(CodigoPagina,Nombre,Orden) VALUES
 ('salidas.html','Salidas',4),
 ('conciliacion.html','Conciliación',5),
 ('productos.html','Productos',6),
-('venta.html','Ventas web',7)
+('venta.html','Ventas web',7),
+('corregir-cierres.html','Corrección de cierres',8)
 GO
 
 UPDATE dbo.USUARIO SET EsAdministradorPrincipal=1,EsSuperAdministradorWeb=1 WHERE Documento='admin'
@@ -1741,128 +1672,6 @@ GO
 GRANT SELECT, INSERT, UPDATE, DELETE ON SCHEMA::[dbo] TO [ventas_app2];
 GRANT EXECUTE ON SCHEMA::[dbo] TO [ventas_app2];
 GO
-
-
--- Módulos separados de cierre, depósitos bancarios y salidas
-/*
-  Registra depósitos de varios cierres en un banco, transferencias entre bancos
-  y la ubicación bancaria de salidas. Ejecutar una vez en DBSISTEMA_VENTA.
-  No migra movimientos históricos porque no guardan el banco físico ni la
-  relación con un cierre; captura el saldo inicial al crear cada banco.
-*/
-SET XACT_ABORT ON;
-BEGIN TRANSACTION;
-
-IF OBJECT_ID(N'dbo.FIN_CIERRE_TEMPORAL', N'U') IS NULL
-    THROW 51301, 'No existe dbo.FIN_CIERRE_TEMPORAL. Ejecuta primero las migraciones de Finanzas temporales.', 1;
-IF OBJECT_ID(N'dbo.FIN_MOVIMIENTO', N'U') IS NULL OR OBJECT_ID(N'dbo.PAGO_GASTO_PERSONAL', N'U') IS NULL
-    THROW 51302, 'Faltan las tablas de salidas de Finanzas.', 1;
-
-IF OBJECT_ID(N'dbo.FIN_BANCO_TEMPORAL', N'U') IS NULL
-BEGIN
-    CREATE TABLE dbo.FIN_BANCO_TEMPORAL(
-        IdBanco int IDENTITY(1,1) NOT NULL CONSTRAINT PK_FIN_BANCO_TEMPORAL PRIMARY KEY,
-        Nombre varchar(80) NOT NULL,
-        SaldoInicial decimal(12,2) NOT NULL CONSTRAINT DF_FIN_BANCO_TEMPORAL_SaldoInicial DEFAULT(0),
-        SaldoCapitalInicial decimal(12,2) NOT NULL CONSTRAINT DF_FIN_BANCO_TEMPORAL_SaldoCapitalInicial DEFAULT(0),
-        SaldoGananciaInicial decimal(12,2) NOT NULL CONSTRAINT DF_FIN_BANCO_TEMPORAL_SaldoGananciaInicial DEFAULT(0),
-        Activo bit NOT NULL CONSTRAINT DF_FIN_BANCO_TEMPORAL_Activo DEFAULT(1),
-        IdUsuario int NULL CONSTRAINT FK_FIN_BANCO_TEMPORAL_USUARIO REFERENCES dbo.USUARIO(IdUsuario),
-        FechaRegistro datetime2(0) NOT NULL CONSTRAINT DF_FIN_BANCO_TEMPORAL_FechaRegistro DEFAULT(sysdatetime()),
-        CONSTRAINT UQ_FIN_BANCO_TEMPORAL_Nombre UNIQUE(Nombre),
-        CONSTRAINT CK_FIN_BANCO_TEMPORAL_Saldo CHECK(SaldoInicial>=0 AND SaldoCapitalInicial>=0 AND SaldoGananciaInicial>=0 AND SaldoInicial=SaldoCapitalInicial+SaldoGananciaInicial)
-    );
-END;
-
-IF COL_LENGTH(N'dbo.FIN_BANCO_TEMPORAL', N'SaldoCapitalInicial') IS NULL
-    ALTER TABLE dbo.FIN_BANCO_TEMPORAL ADD SaldoCapitalInicial decimal(12,2) NOT NULL CONSTRAINT DF_FIN_BANCO_TEMPORAL_SaldoCapitalInicial DEFAULT(0) WITH VALUES;
-IF COL_LENGTH(N'dbo.FIN_BANCO_TEMPORAL', N'SaldoGananciaInicial') IS NULL
-    ALTER TABLE dbo.FIN_BANCO_TEMPORAL ADD SaldoGananciaInicial decimal(12,2) NOT NULL CONSTRAINT DF_FIN_BANCO_TEMPORAL_SaldoGananciaInicial DEFAULT(0) WITH VALUES;
-
-IF OBJECT_ID(N'dbo.FIN_DEPOSITO_LOTE', N'U') IS NULL
-BEGIN
-    CREATE TABLE dbo.FIN_DEPOSITO_LOTE(
-        IdLote int IDENTITY(1,1) NOT NULL CONSTRAINT PK_FIN_DEPOSITO_LOTE PRIMARY KEY,
-        IdBanco int NOT NULL CONSTRAINT FK_FIN_DEPOSITO_LOTE_BANCO REFERENCES dbo.FIN_BANCO_TEMPORAL(IdBanco),
-        MontoTotal decimal(12,2) NOT NULL,
-        Fecha date NOT NULL,
-        Comprobante varchar(100) NOT NULL,
-        IdUsuario int NULL CONSTRAINT FK_FIN_DEPOSITO_LOTE_USUARIO REFERENCES dbo.USUARIO(IdUsuario),
-        FechaRegistro datetime2(0) NOT NULL CONSTRAINT DF_FIN_DEPOSITO_LOTE_FechaRegistro DEFAULT(sysdatetime()),
-        Anulado bit NOT NULL CONSTRAINT DF_FIN_DEPOSITO_LOTE_Anulado DEFAULT(0),
-        MotivoAnulacion varchar(250) NULL,
-        UsuarioAnulacion int NULL CONSTRAINT FK_FIN_DEPOSITO_LOTE_UsuarioAnulacion REFERENCES dbo.USUARIO(IdUsuario),
-        FechaAnulacion datetime2(0) NULL,
-        CONSTRAINT CK_FIN_DEPOSITO_LOTE_Monto CHECK(MontoTotal>0)
-    );
-END;
-
-IF OBJECT_ID(N'dbo.FIN_DEPOSITO_LOTE_CIERRE', N'U') IS NULL
-BEGIN
-    CREATE TABLE dbo.FIN_DEPOSITO_LOTE_CIERRE(
-        IdLote int NOT NULL CONSTRAINT FK_FIN_DEPOSITO_LOTE_CIERRE_LOTE REFERENCES dbo.FIN_DEPOSITO_LOTE(IdLote),
-        IdCierreTemporal int NOT NULL CONSTRAINT FK_FIN_DEPOSITO_LOTE_CIERRE_CIERRE REFERENCES dbo.FIN_CIERRE_TEMPORAL(IdCierreTemporal),
-        Ventas decimal(12,2) NOT NULL,
-        Capital decimal(12,2) NOT NULL,
-        Ganancia decimal(12,2) NOT NULL,
-        CONSTRAINT PK_FIN_DEPOSITO_LOTE_CIERRE PRIMARY KEY(IdLote,IdCierreTemporal),
-        CONSTRAINT CK_FIN_DEPOSITO_LOTE_CIERRE_Montos CHECK(Ventas>=0 AND Capital>=0 AND Ganancia>=0 AND Capital+Ganancia=Ventas)
-    );
-    CREATE INDEX IX_FIN_DEPOSITO_LOTE_CIERRE_Cierre ON dbo.FIN_DEPOSITO_LOTE_CIERRE(IdCierreTemporal,IdLote);
-END;
-
-IF OBJECT_ID(N'dbo.FIN_TRANSFERENCIA_BANCARIA', N'U') IS NULL
-BEGIN
-    CREATE TABLE dbo.FIN_TRANSFERENCIA_BANCARIA(
-        IdTransferencia int IDENTITY(1,1) NOT NULL CONSTRAINT PK_FIN_TRANSFERENCIA_BANCARIA PRIMARY KEY,
-        IdBancoOrigen int NOT NULL CONSTRAINT FK_FIN_TRANSFERENCIA_BANCARIA_Origen REFERENCES dbo.FIN_BANCO_TEMPORAL(IdBanco),
-        IdBancoDestino int NOT NULL CONSTRAINT FK_FIN_TRANSFERENCIA_BANCARIA_Destino REFERENCES dbo.FIN_BANCO_TEMPORAL(IdBanco),
-        Fondo varchar(15) NOT NULL,
-        Monto decimal(12,2) NOT NULL,
-        Fecha date NOT NULL,
-        Comprobante varchar(100) NOT NULL,
-        IdUsuario int NULL CONSTRAINT FK_FIN_TRANSFERENCIA_BANCARIA_USUARIO REFERENCES dbo.USUARIO(IdUsuario),
-        FechaRegistro datetime2(0) NOT NULL CONSTRAINT DF_FIN_TRANSFERENCIA_BANCARIA_FechaRegistro DEFAULT(sysdatetime()),
-        AfectaSaldo bit NOT NULL CONSTRAINT DF_FIN_TRANSFERENCIA_BANCARIA_AfectaSaldo DEFAULT(1),
-        CONSTRAINT CK_FIN_TRANSFERENCIA_BANCARIA_Fondo CHECK(Fondo IN ('Capital','Personal')),
-        CONSTRAINT CK_FIN_TRANSFERENCIA_BANCARIA_Monto CHECK(Monto>0),
-        CONSTRAINT CK_FIN_TRANSFERENCIA_BANCARIA_Bancos CHECK(IdBancoOrigen<>IdBancoDestino)
-    );
-    CREATE INDEX IX_FIN_TRANSFERENCIA_BANCARIA_OrigenFecha ON dbo.FIN_TRANSFERENCIA_BANCARIA(IdBancoOrigen,Fecha);
-    CREATE INDEX IX_FIN_TRANSFERENCIA_BANCARIA_DestinoFecha ON dbo.FIN_TRANSFERENCIA_BANCARIA(IdBancoDestino,Fecha);
-END;
-
-IF COL_LENGTH(N'dbo.FIN_TRANSFERENCIA_BANCARIA', N'AfectaSaldo') IS NULL
-    ALTER TABLE dbo.FIN_TRANSFERENCIA_BANCARIA ADD AfectaSaldo bit NOT NULL CONSTRAINT DF_FIN_TRANSFERENCIA_BANCARIA_AfectaSaldo DEFAULT(1) WITH VALUES;
-
-IF COL_LENGTH(N'dbo.FIN_MOVIMIENTO', N'IdBanco') IS NULL
-    ALTER TABLE dbo.FIN_MOVIMIENTO ADD IdBanco int NULL CONSTRAINT FK_FIN_MOVIMIENTO_BANCO_TEMPORAL REFERENCES dbo.FIN_BANCO_TEMPORAL(IdBanco);
-IF COL_LENGTH(N'dbo.FIN_MOVIMIENTO', N'Anulado') IS NULL
-    ALTER TABLE dbo.FIN_MOVIMIENTO ADD Anulado bit NOT NULL CONSTRAINT DF_FIN_MOVIMIENTO_Anulado DEFAULT(0) WITH VALUES;
-IF COL_LENGTH(N'dbo.PAGO_GASTO_PERSONAL', N'IdBanco') IS NULL
-    ALTER TABLE dbo.PAGO_GASTO_PERSONAL ADD IdBanco int NULL CONSTRAINT FK_PAGO_GASTO_PERSONAL_BANCO_TEMPORAL REFERENCES dbo.FIN_BANCO_TEMPORAL(IdBanco);
-IF COL_LENGTH(N'dbo.PAGO_GASTO_PERSONAL', N'Anulado') IS NULL
-    ALTER TABLE dbo.PAGO_GASTO_PERSONAL ADD Anulado bit NOT NULL CONSTRAINT DF_PAGO_GASTO_PERSONAL_Anulado DEFAULT(0) WITH VALUES;
-
-IF NOT EXISTS(SELECT 1 FROM sys.indexes WHERE object_id=OBJECT_ID(N'dbo.FIN_MOVIMIENTO') AND name=N'IX_FIN_MOVIMIENTO_Banco')
-    CREATE INDEX IX_FIN_MOVIMIENTO_Banco ON dbo.FIN_MOVIMIENTO(IdBanco,Anulado,Fecha);
-IF NOT EXISTS(SELECT 1 FROM sys.indexes WHERE object_id=OBJECT_ID(N'dbo.PAGO_GASTO_PERSONAL') AND name=N'IX_PAGO_GASTO_PERSONAL_Banco')
-    CREATE INDEX IX_PAGO_GASTO_PERSONAL_Banco ON dbo.PAGO_GASTO_PERSONAL(IdBanco,Anulado,FechaPago);
-
-COMMIT TRANSACTION;
-SELECT N'Migración aplicada: cierres, depósitos por lote, transferencias y salidas bancarias.' AS Resultado;
-
--- Origen exacto del efectivo usado en una salida.
-IF COL_LENGTH(N'dbo.FIN_MOVIMIENTO', N'OrigenEfectivo') IS NULL EXEC(N'ALTER TABLE dbo.FIN_MOVIMIENTO ADD OrigenEfectivo varchar(20) NULL;');
-IF COL_LENGTH(N'dbo.PAGO_GASTO_PERSONAL', N'OrigenEfectivo') IS NULL EXEC(N'ALTER TABLE dbo.PAGO_GASTO_PERSONAL ADD OrigenEfectivo varchar(20) NULL;');
-IF EXISTS (SELECT 1 FROM sys.check_constraints WHERE parent_object_id=OBJECT_ID(N'dbo.FIN_MOVIMIENTO') AND name=N'CK_FIN_MOVIMIENTO_CuentaOrigen') EXEC(N'ALTER TABLE dbo.FIN_MOVIMIENTO DROP CONSTRAINT CK_FIN_MOVIMIENTO_CuentaOrigen;');
-EXEC(N'ALTER TABLE dbo.FIN_MOVIMIENTO ADD CONSTRAINT CK_FIN_MOVIMIENTO_CuentaOrigen CHECK(CuentaOrigen IN (''Capital'',''Personal'',''Caja''));');
-IF EXISTS (SELECT 1 FROM sys.check_constraints WHERE parent_object_id=OBJECT_ID(N'dbo.PAGO_GASTO_PERSONAL') AND name=N'CK_PAGO_GASTO_PERSONAL_CuentaOrigen') EXEC(N'ALTER TABLE dbo.PAGO_GASTO_PERSONAL DROP CONSTRAINT CK_PAGO_GASTO_PERSONAL_CuentaOrigen;');
-EXEC(N'ALTER TABLE dbo.PAGO_GASTO_PERSONAL ADD CONSTRAINT CK_PAGO_GASTO_PERSONAL_CuentaOrigen CHECK(CuentaOrigen IN (''Capital'',''Personal'',''Caja''));');
-IF NOT EXISTS (SELECT 1 FROM sys.check_constraints WHERE parent_object_id=OBJECT_ID(N'dbo.FIN_MOVIMIENTO') AND name=N'CK_FIN_MOVIMIENTO_OrigenEfectivo') EXEC(N'ALTER TABLE dbo.FIN_MOVIMIENTO ADD CONSTRAINT CK_FIN_MOVIMIENTO_OrigenEfectivo CHECK(OrigenEfectivo IS NULL OR OrigenEfectivo IN (''Caja'',''Capital'',''Ganancia''));');
-IF NOT EXISTS (SELECT 1 FROM sys.check_constraints WHERE parent_object_id=OBJECT_ID(N'dbo.PAGO_GASTO_PERSONAL') AND name=N'CK_PAGO_GASTO_PERSONAL_OrigenEfectivo') EXEC(N'ALTER TABLE dbo.PAGO_GASTO_PERSONAL ADD CONSTRAINT CK_PAGO_GASTO_PERSONAL_OrigenEfectivo CHECK(OrigenEfectivo IS NULL OR OrigenEfectivo IN (''Caja'',''Capital'',''Ganancia''));');
-EXEC(N'UPDATE dbo.FIN_MOVIMIENTO SET OrigenEfectivo=''Caja'' WHERE PagadoDesdeCaja=1 AND OrigenEfectivo IS NULL;');
-EXEC(N'UPDATE dbo.PAGO_GASTO_PERSONAL SET OrigenEfectivo=''Caja'' WHERE PagadoDesdeCaja=1 AND OrigenEfectivo IS NULL;');
 
 
 -- Devoluciones/anulaciones Forms incluidas también en instalación limpia.

@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><meta name="theme-color" content="#0d2f47">
+  <title>Corregir cierres · Librería Digital</title>
+  <link rel="icon" href="/favicon.ico?v=1" type="image/x-icon"><link rel="apple-touch-icon" href="/favicon.png?v=1">
+  <link rel="stylesheet" href="css/app.css?v=18"><link rel="stylesheet" href="css/finanzas.css?v=12"><link rel="stylesheet" href="css/finance-dialogs.css?v=1"><link rel="stylesheet" href="css/corregir-cierres.css?v=1">
+  <script src="/js/pwa.js?v=1" defer></script><script src="js/finance-dialogs.js?v=1" defer></script><script src="js/corregir-cierres.js?v=1" defer></script>
+</head>
+<body class="finance-page correction-page">
+  <nav class="site-nav"><a class="brand" href="index.html">Librería Digital</a><div class="nav-links"><a href="index.html">Inicio</a><a href="dashboard.html">Dashboard</a><a href="finanzas.html">Cierres</a><a href="depositos.html">Depósitos</a><a href="salidas.html">Salidas</a><a href="conciliacion.html">Conciliación</a></div></nav>
+  <main class="finance-wrap">
+    <section id="loginPanel" class="finance-card login-panel"><p class="eyebrow">ACCESO PROTEGIDO</p><h1>Corrección de cierres</h1><p class="muted">Este módulo conserva el cierre original y registra cada corrección.</p><form id="loginForm" class="finance-form"><label>Contraseña<input name="clave" type="password" autocomplete="current-password" required></label><button class="button button-primary" type="submit">Entrar</button></form><p id="loginMessage" class="form-message" role="status"></p></section>
+    <section id="correctionApp" hidden>
+      <header class="finance-heading"><div><p class="eyebrow">AJUSTE AUDITABLE</p><h1>Corregir cierres</h1><p class="muted">Revisa el cierre más reciente antes de revertirlo.</p></div><div class="signed-in"><span id="responsibleName"></span><button id="logoutButton" class="button button-quiet" type="button">Salir</button></div></header>
+      <p class="correction-safety-note"><strong>La reversión no cambia el saldo de los bancos.</strong> Solo se permite una vez por cierre, si aún no fue depositado ni conciliado. Después, el siguiente cierre se vincula como reemplazo.</p>
+      <p id="pageMessage" class="form-message" role="status"></p>
+      <section class="finance-card"><div class="section-heading"><div><p class="eyebrow">HISTORIAL</p><h2>Cierres y correcciones</h2></div><button id="refreshButton" class="button button-quiet" type="button">Actualizar</button></div><p id="historyMessage" class="audit-message">Consultando cierres…</p><div id="emptyClosings" class="empty-state" hidden>No hay cierres registrados.</div><div id="closingList" class="correction-closing-list" aria-live="polite"></div></section>
+    </section>
+  </main>
+</body>
+</html>

@@ -44,25 +44,29 @@ namespace ImagenPDF.Controllers
                 var response = new FinanceSummary { Responsable = UserName, Fecha = DateTime.Today.ToString("yyyy-MM-dd"), Mes = DateTime.Today.ToString("yyyy-MM") };
                 const string totalsSql = @"
 DECLARE @inicio date=DATEFROMPARTS(YEAR(GETDATE()),MONTH(GETDATE()),1), @fin date=DATEADD(month,1,DATEFROMPARTS(YEAR(GETDATE()),MONTH(GETDATE()),1));
-DECLARE @ultimoCierre datetime2(0)=(SELECT MAX(FechaCierre) FROM dbo.FIN_CIERRE_TEMPORAL);
-IF @ultimoCierre IS NULL SET @ultimoCierre=CONVERT(datetime2(0),CONVERT(date,GETDATE()));
-DECLARE @ultimaConciliacion datetime2(0)=(SELECT MAX(FechaRegistro) FROM dbo.FIN_CONCILIACION);
-IF @ultimaConciliacion>@ultimoCierre SET @ultimoCierre=@ultimaConciliacion;
+DECLARE @ultimoCierre datetime2(0)=(SELECT MAX(FechaCierre) FROM dbo.VW_FIN_CIERRE_ACTIVO);
+DECLARE @corteCorreccion datetime2(0)=(SELECT TOP(1) FechaCorteAnterior FROM dbo.FIN_CIERRE_CORRECCION WHERE IdCierreReemplazo IS NULL ORDER BY FechaRegistro DESC);
+IF @corteCorreccion IS NOT NULL SET @ultimoCierre=@corteCorreccion;
+ELSE BEGIN
+ IF @ultimoCierre IS NULL SET @ultimoCierre=CONVERT(datetime2(0),CONVERT(date,GETDATE()));
+ DECLARE @ultimaConciliacion datetime2(0)=(SELECT MAX(FechaRegistro) FROM dbo.FIN_CONCILIACION);
+ IF @ultimaConciliacion>@ultimoCierre SET @ultimoCierre=@ultimaConciliacion;
+END;
 SELECT
-  CAST(150.00+ISNULL((SELECT SUM(CapitalAsignado) FROM dbo.FIN_CIERRE_TEMPORAL),0)+ISNULL((SELECT SUM(Monto) FROM dbo.FIN_AJUSTE_CUENTA_TEMPORAL WHERE Cuenta='Capital'),0)+ISNULL((SELECT SUM(Ajuste) FROM dbo.FIN_CONCILIACION_DETALLE WHERE Fondo='Capital'),0)-ISNULL((SELECT SUM(Monto) FROM dbo.FIN_MOVIMIENTO WHERE CuentaOrigen IN ('Capital','Caja') AND Anulado=0),0)-ISNULL((SELECT SUM(Monto) FROM dbo.PAGO_GASTO_PERSONAL WHERE CuentaOrigen='Capital' AND Anulado=0),0) AS decimal(12,2)) Capital,
- CAST(ISNULL((SELECT SUM(CapitalAsignado) FROM dbo.FIN_CIERRE_TEMPORAL),0)+ISNULL((SELECT SUM(Monto) FROM dbo.FIN_AJUSTE_CUENTA_TEMPORAL WHERE Cuenta='Capital'),0) AS decimal(12,2)) CapitalGeneradoTotal,
- CAST(100.00+ISNULL((SELECT SUM(PersonalAsignado) FROM dbo.FIN_CIERRE_TEMPORAL),0)+ISNULL((SELECT SUM(Monto) FROM dbo.FIN_AJUSTE_CUENTA_TEMPORAL WHERE Cuenta='Personal'),0)+ISNULL((SELECT SUM(Ajuste) FROM dbo.FIN_CONCILIACION_DETALLE WHERE Fondo='Ganancia'),0)-ISNULL((SELECT SUM(Monto) FROM dbo.PAGO_GASTO_PERSONAL WHERE CuentaOrigen='Personal' AND Anulado=0),0)-ISNULL((SELECT SUM(Monto) FROM dbo.FIN_MOVIMIENTO WHERE CuentaOrigen='Personal' AND Anulado=0),0) AS decimal(12,2)) Personal,
- CAST(ISNULL((SELECT SUM(PersonalAsignado) FROM dbo.FIN_CIERRE_TEMPORAL),0)+ISNULL((SELECT SUM(Monto) FROM dbo.FIN_AJUSTE_CUENTA_TEMPORAL WHERE Cuenta='Personal'),0) AS decimal(12,2)) PersonalGeneradoTotal,
+  CAST(150.00+ISNULL((SELECT SUM(CapitalAsignado) FROM dbo.VW_FIN_CIERRE_ACTIVO),0)+ISNULL((SELECT SUM(Monto) FROM dbo.FIN_AJUSTE_CUENTA_TEMPORAL WHERE Cuenta='Capital'),0)+ISNULL((SELECT SUM(Ajuste) FROM dbo.FIN_CONCILIACION_DETALLE WHERE Fondo='Capital'),0)-ISNULL((SELECT SUM(Monto) FROM dbo.FIN_MOVIMIENTO WHERE CuentaOrigen IN ('Capital','Caja') AND Anulado=0),0)-ISNULL((SELECT SUM(Monto) FROM dbo.PAGO_GASTO_PERSONAL WHERE CuentaOrigen='Capital' AND Anulado=0),0) AS decimal(12,2)) Capital,
+ CAST(ISNULL((SELECT SUM(CapitalAsignado) FROM dbo.VW_FIN_CIERRE_ACTIVO),0)+ISNULL((SELECT SUM(Monto) FROM dbo.FIN_AJUSTE_CUENTA_TEMPORAL WHERE Cuenta='Capital'),0) AS decimal(12,2)) CapitalGeneradoTotal,
+ CAST(100.00+ISNULL((SELECT SUM(PersonalAsignado) FROM dbo.VW_FIN_CIERRE_ACTIVO),0)+ISNULL((SELECT SUM(Monto) FROM dbo.FIN_AJUSTE_CUENTA_TEMPORAL WHERE Cuenta='Personal'),0)+ISNULL((SELECT SUM(Ajuste) FROM dbo.FIN_CONCILIACION_DETALLE WHERE Fondo='Ganancia'),0)-ISNULL((SELECT SUM(Monto) FROM dbo.PAGO_GASTO_PERSONAL WHERE CuentaOrigen='Personal' AND Anulado=0),0)-ISNULL((SELECT SUM(Monto) FROM dbo.FIN_MOVIMIENTO WHERE CuentaOrigen='Personal' AND Anulado=0),0) AS decimal(12,2)) Personal,
+ CAST(ISNULL((SELECT SUM(PersonalAsignado) FROM dbo.VW_FIN_CIERRE_ACTIVO),0)+ISNULL((SELECT SUM(Monto) FROM dbo.FIN_AJUSTE_CUENTA_TEMPORAL WHERE Cuenta='Personal'),0) AS decimal(12,2)) PersonalGeneradoTotal,
  CAST(ISNULL((SELECT SUM(b.SaldoCapitalInicial)+SUM(ISNULL(x.Depositos,0))-SUM(ISNULL(x.TransferenciasSalientes,0))+SUM(ISNULL(x.TransferenciasEntrantes,0))-SUM(ISNULL(x.Salidas,0))+SUM(ISNULL(x.Ajustes,0)) FROM dbo.FIN_BANCO_TEMPORAL b OUTER APPLY(SELECT (SELECT SUM(c.CapitalDepositado) FROM dbo.FIN_DEPOSITO_LOTE_CIERRE c JOIN dbo.FIN_DEPOSITO_LOTE l ON l.IdLote=c.IdLote WHERE l.IdBanco=b.IdBanco AND l.Anulado=0) Depositos,(SELECT SUM(Monto) FROM dbo.FIN_TRANSFERENCIA_BANCARIA WHERE IdBancoOrigen=b.IdBanco AND Fondo='Capital' AND AfectaSaldo=1) TransferenciasSalientes,(SELECT SUM(Monto) FROM dbo.FIN_TRANSFERENCIA_BANCARIA WHERE IdBancoDestino=b.IdBanco AND Fondo='Capital' AND AfectaSaldo=1) TransferenciasEntrantes,ISNULL((SELECT SUM(Monto) FROM dbo.FIN_MOVIMIENTO WHERE IdBanco=b.IdBanco AND CuentaOrigen IN ('Capital','Caja') AND Anulado=0),0)+ISNULL((SELECT SUM(Monto) FROM dbo.PAGO_GASTO_PERSONAL WHERE IdBanco=b.IdBanco AND CuentaOrigen='Capital' AND Anulado=0),0) Salidas,(SELECT SUM(Ajuste) FROM dbo.FIN_CONCILIACION_DETALLE WHERE IdBanco=b.IdBanco AND Fondo='Capital') Ajustes) x),0) AS decimal(12,2)) DepositadoCapital,
  CAST(ISNULL((SELECT SUM(b.SaldoGananciaInicial)+SUM(ISNULL(x.Depositos,0))-SUM(ISNULL(x.TransferenciasSalientes,0))+SUM(ISNULL(x.TransferenciasEntrantes,0))-SUM(ISNULL(x.Salidas,0))+SUM(ISNULL(x.Ajustes,0)) FROM dbo.FIN_BANCO_TEMPORAL b OUTER APPLY(SELECT (SELECT SUM(c.GananciaDepositada) FROM dbo.FIN_DEPOSITO_LOTE_CIERRE c JOIN dbo.FIN_DEPOSITO_LOTE l ON l.IdLote=c.IdLote WHERE l.IdBanco=b.IdBanco AND l.Anulado=0) Depositos,(SELECT SUM(Monto) FROM dbo.FIN_TRANSFERENCIA_BANCARIA WHERE IdBancoOrigen=b.IdBanco AND Fondo='Personal' AND AfectaSaldo=1) TransferenciasSalientes,(SELECT SUM(Monto) FROM dbo.FIN_TRANSFERENCIA_BANCARIA WHERE IdBancoDestino=b.IdBanco AND Fondo='Personal' AND AfectaSaldo=1) TransferenciasEntrantes,ISNULL((SELECT SUM(Monto) FROM dbo.FIN_MOVIMIENTO WHERE IdBanco=b.IdBanco AND CuentaOrigen='Personal' AND Anulado=0),0)+ISNULL((SELECT SUM(Monto) FROM dbo.PAGO_GASTO_PERSONAL WHERE IdBanco=b.IdBanco AND CuentaOrigen='Personal' AND Anulado=0),0) Salidas,(SELECT SUM(Ajuste) FROM dbo.FIN_CONCILIACION_DETALLE WHERE IdBanco=b.IdBanco AND Fondo='Ganancia') Ajustes) x),0) AS decimal(12,2)) DepositadoPersonal,
- CAST(150.00+ISNULL((SELECT SUM(CapitalAsignado) FROM dbo.FIN_CIERRE_TEMPORAL),0)+ISNULL((SELECT SUM(Monto) FROM dbo.FIN_AJUSTE_CUENTA_TEMPORAL WHERE Cuenta='Capital'),0)+ISNULL((SELECT SUM(Ajuste) FROM dbo.FIN_CONCILIACION_DETALLE WHERE Fondo='Capital'),0)-ISNULL((SELECT SUM(Monto) FROM dbo.FIN_MOVIMIENTO WHERE CuentaOrigen IN ('Capital','Caja') AND Anulado=0),0)-ISNULL((SELECT SUM(Monto) FROM dbo.PAGO_GASTO_PERSONAL WHERE CuentaOrigen='Capital' AND Anulado=0),0) AS decimal(12,2)) CapitalDepositosMasCaja,
- CAST(100.00+ISNULL((SELECT SUM(PersonalAsignado) FROM dbo.FIN_CIERRE_TEMPORAL),0)+ISNULL((SELECT SUM(Monto) FROM dbo.FIN_AJUSTE_CUENTA_TEMPORAL WHERE Cuenta='Personal'),0)+ISNULL((SELECT SUM(Ajuste) FROM dbo.FIN_CONCILIACION_DETALLE WHERE Fondo='Ganancia'),0)-ISNULL((SELECT SUM(Monto) FROM dbo.FIN_MOVIMIENTO WHERE CuentaOrigen='Personal' AND Anulado=0),0)-ISNULL((SELECT SUM(Monto) FROM dbo.PAGO_GASTO_PERSONAL WHERE CuentaOrigen='Personal' AND Anulado=0),0) AS decimal(12,2)) GananciaDepositosMasCaja,
+ CAST(150.00+ISNULL((SELECT SUM(CapitalAsignado) FROM dbo.VW_FIN_CIERRE_ACTIVO),0)+ISNULL((SELECT SUM(Monto) FROM dbo.FIN_AJUSTE_CUENTA_TEMPORAL WHERE Cuenta='Capital'),0)+ISNULL((SELECT SUM(Ajuste) FROM dbo.FIN_CONCILIACION_DETALLE WHERE Fondo='Capital'),0)-ISNULL((SELECT SUM(Monto) FROM dbo.FIN_MOVIMIENTO WHERE CuentaOrigen IN ('Capital','Caja') AND Anulado=0),0)-ISNULL((SELECT SUM(Monto) FROM dbo.PAGO_GASTO_PERSONAL WHERE CuentaOrigen='Capital' AND Anulado=0),0) AS decimal(12,2)) CapitalDepositosMasCaja,
+ CAST(100.00+ISNULL((SELECT SUM(PersonalAsignado) FROM dbo.VW_FIN_CIERRE_ACTIVO),0)+ISNULL((SELECT SUM(Monto) FROM dbo.FIN_AJUSTE_CUENTA_TEMPORAL WHERE Cuenta='Personal'),0)+ISNULL((SELECT SUM(Ajuste) FROM dbo.FIN_CONCILIACION_DETALLE WHERE Fondo='Ganancia'),0)-ISNULL((SELECT SUM(Monto) FROM dbo.FIN_MOVIMIENTO WHERE CuentaOrigen='Personal' AND Anulado=0),0)-ISNULL((SELECT SUM(Monto) FROM dbo.PAGO_GASTO_PERSONAL WHERE CuentaOrigen='Personal' AND Anulado=0),0) AS decimal(12,2)) GananciaDepositosMasCaja,
  CAST(ISNULL((SELECT SUM(MontoProgramado) FROM dbo.GASTO_PERSONAL_PERIODO WHERE Anio=YEAR(GETDATE()) AND Mes=MONTH(GETDATE())),0) AS decimal(12,2)) ObligacionesMes,
  CAST(ISNULL((SELECT SUM(Monto) FROM dbo.PAGO_GASTO_PERSONAL p JOIN dbo.GASTO_PERSONAL_PERIODO per ON per.IdPeriodoGastoPersonal=p.IdPeriodoGastoPersonal WHERE per.Anio=YEAR(GETDATE()) AND per.Mes=MONTH(GETDATE())),0) AS decimal(12,2)) PagadoPersonal,
- CAST(ISNULL((SELECT SUM(PersonalAsignado) FROM dbo.FIN_CIERRE_TEMPORAL WHERE FechaCierre>=@inicio AND FechaCierre<@fin),0)+ISNULL((SELECT SUM(GananciaGenerada) FROM dbo.FIN_CIERRE_CAJA WHERE FechaCierre>=@inicio AND FechaCierre<@fin),0) AS decimal(12,2)) AsignadoPersonalMes,
- CAST(ISNULL((SELECT SUM(Ventas) FROM dbo.FIN_CIERRE_TEMPORAL WHERE FechaCierre>=@inicio AND FechaCierre<@fin),0) AS decimal(12,2)) VentasManualMes,
- CAST(ISNULL((SELECT SUM(Ventas) FROM dbo.FIN_CIERRE_TEMPORAL WHERE FechaCierre>=@inicio AND FechaCierre<@fin),0) AS decimal(12,2)) VentasMesTotal,
- CAST(ISNULL((SELECT SUM(CapitalAsignado) FROM dbo.FIN_CIERRE_TEMPORAL WHERE FechaCierre>=@inicio AND FechaCierre<@fin),0) AS decimal(12,2)) CapitalGeneradoMes,
+ CAST(ISNULL((SELECT SUM(PersonalAsignado) FROM dbo.VW_FIN_CIERRE_ACTIVO WHERE FechaCierre>=@inicio AND FechaCierre<@fin),0)+ISNULL((SELECT SUM(GananciaGenerada) FROM dbo.FIN_CIERRE_CAJA WHERE FechaCierre>=@inicio AND FechaCierre<@fin),0) AS decimal(12,2)) AsignadoPersonalMes,
+ CAST(ISNULL((SELECT SUM(Ventas) FROM dbo.VW_FIN_CIERRE_ACTIVO WHERE FechaCierre>=@inicio AND FechaCierre<@fin),0) AS decimal(12,2)) VentasManualMes,
+ CAST(ISNULL((SELECT SUM(Ventas) FROM dbo.VW_FIN_CIERRE_ACTIVO WHERE FechaCierre>=@inicio AND FechaCierre<@fin),0) AS decimal(12,2)) VentasMesTotal,
+ CAST(ISNULL((SELECT SUM(CapitalAsignado) FROM dbo.VW_FIN_CIERRE_ACTIVO WHERE FechaCierre>=@inicio AND FechaCierre<@fin),0) AS decimal(12,2)) CapitalGeneradoMes,
   CAST(ISNULL((SELECT SUM(Monto) FROM dbo.FIN_MOVIMIENTO WHERE CuentaOrigen='Capital' AND Anulado=0 AND Fecha>=@inicio AND Fecha<@fin),0)+ISNULL((SELECT SUM(Monto) FROM dbo.PAGO_GASTO_PERSONAL WHERE CuentaOrigen='Capital' AND Anulado=0 AND FechaPago>=@inicio AND FechaPago<@fin),0) AS decimal(12,2)) SalidasCapitalMes,
   CAST(ISNULL((SELECT SUM(Monto) FROM dbo.FIN_MOVIMIENTO WHERE CuentaOrigen='Personal' AND Anulado=0 AND Fecha>=@inicio AND Fecha<@fin),0)+ISNULL((SELECT SUM(Monto) FROM dbo.PAGO_GASTO_PERSONAL WHERE CuentaOrigen='Personal' AND Anulado=0 AND FechaPago>=@inicio AND FechaPago<@fin),0) AS decimal(12,2)) SalidasPersonalMes,
  CAST(ISNULL((SELECT SUM(Monto) FROM dbo.FIN_MOVIMIENTO WHERE IdBanco IS NULL AND OrigenEfectivo IN ('Caja','Capital','Ganancia') AND Anulado=0 AND FechaRegistro>@ultimoCierre),0)+ISNULL((SELECT SUM(Monto) FROM dbo.PAGO_GASTO_PERSONAL WHERE IdBanco IS NULL AND OrigenEfectivo IN ('Caja','Capital','Ganancia') AND Anulado=0 AND FechaRegistro>@ultimoCierre),0) AS decimal(12,2)) SalidasEfectivoPendientes,
@@ -114,17 +118,17 @@ WHERE b.Activo=1 ORDER BY b.Nombre;";
 DECLARE @corteId int=(SELECT MAX(IdConciliacion) FROM dbo.FIN_CONCILIACION),@corte datetime2(0);
 SELECT @corte=FechaRegistro FROM dbo.FIN_CONCILIACION WHERE IdConciliacion=@corteId;
 SELECT CAST(COALESCE((SELECT SUM(SaldoReal) FROM dbo.FIN_CONCILIACION_DETALLE WHERE IdConciliacion=@corteId AND Fondo='Capital'),(SELECT ISNULL(SUM(SaldoCapitalInicial),0)+150.00 FROM dbo.FIN_BANCO_TEMPORAL WHERE Activo=1))
- +ISNULL((SELECT SUM(CapitalAsignado) FROM dbo.FIN_CIERRE_TEMPORAL WHERE @corte IS NULL OR FechaRegistro>@corte),0)
+ +ISNULL((SELECT SUM(CapitalAsignado) FROM dbo.VW_FIN_CIERRE_ACTIVO WHERE @corte IS NULL OR FechaRegistro>@corte),0)
  +ISNULL((SELECT SUM(Monto) FROM dbo.FIN_AJUSTE_CUENTA_TEMPORAL WHERE Cuenta='Capital' AND (@corte IS NULL OR Fecha>@corte)),0)
  -ISNULL((SELECT SUM(Monto) FROM dbo.FIN_MOVIMIENTO WHERE CuentaOrigen IN ('Capital','Caja') AND Anulado=0 AND (@corte IS NULL OR FechaRegistro>@corte)),0)
  -ISNULL((SELECT SUM(Monto) FROM dbo.PAGO_GASTO_PERSONAL WHERE CuentaOrigen='Capital' AND Anulado=0 AND (@corte IS NULL OR FechaRegistro>@corte)),0) AS decimal(12,2)) Capital,
  CAST(COALESCE((SELECT SUM(SaldoReal) FROM dbo.FIN_CONCILIACION_DETALLE WHERE IdConciliacion=@corteId AND Fondo='Ganancia'),(SELECT ISNULL(SUM(SaldoGananciaInicial),0)+100.00 FROM dbo.FIN_BANCO_TEMPORAL WHERE Activo=1))
- +ISNULL((SELECT SUM(PersonalAsignado) FROM dbo.FIN_CIERRE_TEMPORAL WHERE @corte IS NULL OR FechaRegistro>@corte),0)
+ +ISNULL((SELECT SUM(PersonalAsignado) FROM dbo.VW_FIN_CIERRE_ACTIVO WHERE @corte IS NULL OR FechaRegistro>@corte),0)
  +ISNULL((SELECT SUM(Monto) FROM dbo.FIN_AJUSTE_CUENTA_TEMPORAL WHERE Cuenta='Personal' AND (@corte IS NULL OR Fecha>@corte)),0)
  -ISNULL((SELECT SUM(Monto) FROM dbo.FIN_MOVIMIENTO WHERE CuentaOrigen='Personal' AND Anulado=0 AND (@corte IS NULL OR FechaRegistro>@corte)),0)
  -ISNULL((SELECT SUM(Monto) FROM dbo.PAGO_GASTO_PERSONAL WHERE CuentaOrigen='Personal' AND Anulado=0 AND (@corte IS NULL OR FechaRegistro>@corte)),0) AS decimal(12,2)) Ganancia,
- ISNULL((SELECT SUM(CapitalAsignado-SalidasCapitalCaja) FROM dbo.FIN_CIERRE_TEMPORAL c WHERE c.Conciliado=0 AND (@corte IS NULL OR c.FechaRegistro>@corte) AND NOT EXISTS(SELECT 1 FROM dbo.FIN_DEPOSITO_LOTE_CIERRE x JOIN dbo.FIN_DEPOSITO_LOTE l ON l.IdLote=x.IdLote WHERE x.IdCierreTemporal=c.IdCierreTemporal AND l.Anulado=0)),0) PendienteCapital,
- ISNULL((SELECT SUM(PersonalAsignado-SalidasGananciaCaja) FROM dbo.FIN_CIERRE_TEMPORAL c WHERE c.Conciliado=0 AND (@corte IS NULL OR c.FechaRegistro>@corte) AND NOT EXISTS(SELECT 1 FROM dbo.FIN_DEPOSITO_LOTE_CIERRE x JOIN dbo.FIN_DEPOSITO_LOTE l ON l.IdLote=x.IdLote WHERE x.IdCierreTemporal=c.IdCierreTemporal AND l.Anulado=0)),0) PendienteGanancia;";
+ ISNULL((SELECT SUM(CapitalAsignado-SalidasCapitalCaja) FROM dbo.VW_FIN_CIERRE_ACTIVO c WHERE c.Conciliado=0 AND (@corte IS NULL OR c.FechaRegistro>@corte) AND NOT EXISTS(SELECT 1 FROM dbo.FIN_DEPOSITO_LOTE_CIERRE x JOIN dbo.FIN_DEPOSITO_LOTE l ON l.IdLote=x.IdLote WHERE x.IdCierreTemporal=c.IdCierreTemporal AND l.Anulado=0)),0) PendienteCapital,
+ ISNULL((SELECT SUM(PersonalAsignado-SalidasGananciaCaja) FROM dbo.VW_FIN_CIERRE_ACTIVO c WHERE c.Conciliado=0 AND (@corte IS NULL OR c.FechaRegistro>@corte) AND NOT EXISTS(SELECT 1 FROM dbo.FIN_DEPOSITO_LOTE_CIERRE x JOIN dbo.FIN_DEPOSITO_LOTE l ON l.IdLote=x.IdLote WHERE x.IdCierreTemporal=c.IdCierreTemporal AND l.Anulado=0)),0) PendienteGanancia;";
                 await using (var command = new SqlCommand(reconciledTotalsSql, connection))
                 await using (var reader = await command.ExecuteReaderAsync())
                     if (await reader.ReadAsync())
@@ -138,10 +142,14 @@ SELECT CAST(COALESCE((SELECT SUM(SaldoReal) FROM dbo.FIN_CONCILIACION_DETALLE WH
                     }
 
                 const string cashOutflowDetailsSql = @"
-DECLARE @ultimoCierre datetime2(0)=(SELECT MAX(FechaCierre) FROM dbo.FIN_CIERRE_TEMPORAL);
-IF @ultimoCierre IS NULL SET @ultimoCierre=CONVERT(datetime2(0),CONVERT(date,GETDATE()));
-DECLARE @ultimaConciliacion datetime2(0)=(SELECT MAX(FechaRegistro) FROM dbo.FIN_CONCILIACION);
-IF @ultimaConciliacion>@ultimoCierre SET @ultimoCierre=@ultimaConciliacion;
+DECLARE @ultimoCierre datetime2(0)=(SELECT MAX(FechaCierre) FROM dbo.VW_FIN_CIERRE_ACTIVO);
+DECLARE @corteCorreccion datetime2(0)=(SELECT TOP(1) FechaCorteAnterior FROM dbo.FIN_CIERRE_CORRECCION WHERE IdCierreReemplazo IS NULL ORDER BY FechaRegistro DESC);
+IF @corteCorreccion IS NOT NULL SET @ultimoCierre=@corteCorreccion;
+ELSE BEGIN
+ IF @ultimoCierre IS NULL SET @ultimoCierre=CONVERT(datetime2(0),CONVERT(date,GETDATE()));
+ DECLARE @ultimaConciliacion datetime2(0)=(SELECT MAX(FechaRegistro) FROM dbo.FIN_CONCILIACION);
+ IF @ultimaConciliacion>@ultimoCierre SET @ultimoCierre=@ultimaConciliacion;
+END;
 DECLARE @momento datetime2(0)=SYSDATETIME();
 SELECT Clave,Concepto,Monto,CuentaOrigen,OrigenEfectivo,FechaRegistro FROM (
  SELECT CAST('M:'+CONVERT(varchar(20),m.IdMovimiento) AS varchar(30)) Clave,m.Concepto,m.Monto,m.CuentaOrigen,m.OrigenEfectivo,m.FechaRegistro
@@ -165,6 +173,29 @@ SELECT Clave,Concepto,Monto,CuentaOrigen,OrigenEfectivo,FechaRegistro FROM (
                         Origen = reader.IsDBNull(4) ? "Caja" : reader.GetString(4),
                         Fecha = reader.GetDateTime(5).ToString("dd/MM HH:mm")
                     });
+
+                const string pendingClosingsSql = @"
+SELECT c.IdCierreTemporal,c.FechaCierre,c.CapitalAsignado-c.SalidasCapitalCaja CapitalPendiente,
+       c.PersonalAsignado-c.SalidasGananciaCaja GananciaPendiente,u.NombreCompleto
+FROM dbo.VW_FIN_CIERRE_ACTIVO c LEFT JOIN dbo.USUARIO u ON u.IdUsuario=c.IdUsuario
+WHERE c.Conciliado=0
+ AND c.CapitalAsignado-c.SalidasCapitalCaja+c.PersonalAsignado-c.SalidasGananciaCaja>0
+ AND NOT EXISTS(SELECT 1 FROM dbo.FIN_DEPOSITO_LOTE_CIERRE x JOIN dbo.FIN_DEPOSITO_LOTE l ON l.IdLote=x.IdLote WHERE x.IdCierreTemporal=c.IdCierreTemporal AND l.Anulado=0)
+ORDER BY c.FechaCierre,c.IdCierreTemporal;";
+                await using (var command = new SqlCommand(pendingClosingsSql, connection))
+                await using (var reader = await command.ExecuteReaderAsync())
+                    while (await reader.ReadAsync()) response.CierresPendientes.Add(new PendingClosingCash
+                    {
+                        Id = reader.GetInt32(0), Fecha = reader.GetDateTime(1).ToString("dd/MM/yyyy HH:mm"),
+                        CapitalNeto = reader.GetDecimal(2), GananciaNeta = reader.GetDecimal(3),
+                        Responsable = reader.IsDBNull(4) ? "" : reader.GetString(4)
+                    });
+
+                await using (var command = new SqlCommand(@"SELECT TOP(1) r.IdCierreOriginal,c.FechaCierre
+FROM dbo.FIN_CIERRE_CORRECCION r JOIN dbo.FIN_CIERRE_TEMPORAL c ON c.IdCierreTemporal=r.IdCierreOriginal
+WHERE r.IdCierreReemplazo IS NULL ORDER BY r.FechaRegistro DESC;", connection))
+                await using (var reader = await command.ExecuteReaderAsync())
+                    if (await reader.ReadAsync()) response.CorreccionPendiente = new PendingCloseCorrection { IdCierreOriginal = reader.GetInt32(0), Fecha = reader.GetDateTime(1).ToString("dd/MM/yyyy HH:mm") };
 
                 const string obligationsSql = @"
 SELECT p.IdPeriodoGastoPersonal,g.Nombre,p.MontoProgramado-ISNULL(x.Pagado,0) Saldo
@@ -205,8 +236,10 @@ ORDER BY p.FechaVencimiento,g.Nombre;";
                 await connection.OpenAsync();
                 await using var command = new SqlCommand(@"
 SELECT TOP (10) c.IdCierreTemporal,c.FechaCierre,'Cierre' Tipo,c.Ventas,c.CapitalAsignado,c.PersonalAsignado,u.NombreCompleto,
-       CAST(NULL AS varchar(15)) Cuenta,CAST(NULL AS varchar(100)) Comprobante,CAST(0 AS bit) Anulado,c.SalidasCapitalCaja,c.SalidasGananciaCaja
+       CAST(NULL AS varchar(15)) Cuenta,CAST(NULL AS varchar(100)) Comprobante,CAST(CASE WHEN r.IdCorreccion IS NULL THEN 0 ELSE 1 END AS bit) Anulado,
+       c.SalidasCapitalCaja,c.SalidasGananciaCaja,c.MontoCierresPendientes,r.IdCierreReemplazo,r.Motivo
 FROM dbo.FIN_CIERRE_TEMPORAL c LEFT JOIN dbo.USUARIO u ON u.IdUsuario=c.IdUsuario
+LEFT JOIN dbo.FIN_CIERRE_CORRECCION r ON r.IdCierreOriginal=c.IdCierreTemporal
 WHERE (@desde IS NULL OR c.FechaCierre>=@desde) AND (@hasta IS NULL OR c.FechaCierre<DATEADD(day,1,@hasta))
 ORDER BY c.FechaCierre DESC,c.IdCierreTemporal DESC;", connection);
                 command.Parameters.Add("@desde", SqlDbType.Date).Value = desde.HasValue ? (object)desde.Value.Date : DBNull.Value;
@@ -223,7 +256,10 @@ ORDER BY c.FechaCierre DESC,c.IdCierreTemporal DESC;", connection);
                         Responsable = reader.IsDBNull(6) ? "" : Convert.ToString(reader[6]) ?? "",
                         Cuenta = reader.IsDBNull(7) ? "" : Convert.ToString(reader[7]) ?? "",
                         Comprobante = reader.IsDBNull(8) ? "" : Convert.ToString(reader[8]) ?? "",
-                        Anulado = Convert.ToBoolean(reader[9]), SalidasCapital = Convert.ToDecimal(reader[10]), SalidasGanancia = Convert.ToDecimal(reader[11])
+                        Anulado = Convert.ToBoolean(reader[9]), SalidasCapital = Convert.ToDecimal(reader[10]), SalidasGanancia = Convert.ToDecimal(reader[11]),
+                        CierresPendientesIncluidos = Convert.ToDecimal(reader[12]),
+                        IdCierreReemplazo = reader.IsDBNull(13) ? (int?)null : Convert.ToInt32(reader[13]),
+                        MotivoAnulacion = reader.IsDBNull(14) ? "" : Convert.ToString(reader[14]) ?? ""
                     });
                 return Ok(new { actividades = cierres });
             }
@@ -244,39 +280,55 @@ ORDER BY c.FechaCierre DESC,c.IdCierreTemporal DESC;", connection);
         {
             if (!UserId.HasValue) return Unauthorized(new { mensaje = "La sesión venció. Inicia sesión otra vez." });
             if (string.IsNullOrWhiteSpace(ConnectionString)) return StatusCode(503, new { mensaje = "Falta configurar SQL Server." });
-            if (request.EfectivoInicial != 250m || request.EfectivoContado < 0 || request.SalidasEfectivoEsperadas < 0 || request.CapitalContado < 0 || request.GananciaContada < 0 || request.EfectivoVentasContado < 0 || request.EfectivoContado > MaxAmount || request.SalidasEfectivoEsperadas > MaxAmount || request.CapitalContado > MaxAmount || request.GananciaContada > MaxAmount || request.EfectivoVentasContado > MaxAmount || Math.Abs(request.EfectivoContado - (request.CapitalContado + request.GananciaContada + request.EfectivoVentasContado)) > 0.01m || request.SalidasVisibles == null || request.SalidasAjustar == null) return BadRequest(new { mensaje = "Revisa los tres conteos y la lista de salidas pendientes." });
+            if (request.EfectivoInicial != 250m || request.EfectivoContado < 0 || request.SalidasEfectivoEsperadas < 0 || request.CapitalContado < 0 || request.GananciaContada < 0 || request.EfectivoVentasContado < 0 || request.EfectivoContado > MaxAmount || request.SalidasEfectivoEsperadas > MaxAmount || request.CapitalContado > MaxAmount || request.GananciaContada > MaxAmount || request.EfectivoVentasContado > MaxAmount || Math.Abs(request.EfectivoContado - (request.CapitalContado + request.GananciaContada + request.EfectivoVentasContado)) > 0.01m || request.SalidasVisibles == null || request.SalidasAjustar == null || request.CierresDepositoVisibles == null || request.CierresDepositoIncluidos == null || request.SalidasVisibles.Count > 500 || request.CierresDepositoVisibles.Count > 500 || request.CierresDepositoIncluidos.Count > 500) return BadRequest(new { mensaje = "Revisa los tres conteos, salidas y depósitos pendientes." });
             try
             {
                 await using var connection = new SqlConnection(ConnectionString); await connection.OpenAsync();
                 using var transaction = connection.BeginTransaction(IsolationLevel.Serializable);
                 try
                 {
-                    decimal cashOutflows = 0m, cashCapitalOutflows = 0m, cashGainOutflows = 0m;
+                    decimal cashOutflows = 0m, cashCapitalOutflows = 0m, cashGainOutflows = 0m, cashCarryover = 0m;
+                    int? replacedClosingId = null;
+                    var carryoverFunds = new Dictionary<int, (decimal Capital, decimal Ganancia)>();
+                    var pending = new Dictionary<string, (decimal Amount, bool IsGain, string Concept, string Origin)>(StringComparer.OrdinalIgnoreCase);
+                    var selectedKeys = request.SalidasAjustar ?? new List<string>();
                     DateTime closeAt;
                     await using (var pendingCommand = new SqlCommand(@"
 DECLARE @momento datetime2(0)=SYSDATETIME();
-DECLARE @ultimoCierre datetime2(0)=(SELECT MAX(FechaCierre) FROM dbo.FIN_CIERRE_TEMPORAL WITH (UPDLOCK,HOLDLOCK));
-IF @ultimoCierre IS NULL SET @ultimoCierre=CONVERT(datetime2(0),CONVERT(date,@momento));
+DECLARE @ultimoCierre datetime2(0)=(SELECT MAX(c.FechaCierre) FROM dbo.FIN_CIERRE_TEMPORAL c WITH (UPDLOCK,HOLDLOCK)
+ WHERE NOT EXISTS(SELECT 1 FROM dbo.FIN_CIERRE_CORRECCION r WHERE r.IdCierreOriginal=c.IdCierreTemporal));
+DECLARE @corteCorreccion datetime2(0)=(SELECT TOP(1) FechaCorteAnterior FROM dbo.FIN_CIERRE_CORRECCION WITH(UPDLOCK,HOLDLOCK) WHERE IdCierreReemplazo IS NULL ORDER BY FechaRegistro DESC);
+IF @corteCorreccion IS NOT NULL SET @ultimoCierre=@corteCorreccion;
+ELSE BEGIN
+ IF @ultimoCierre IS NULL SET @ultimoCierre=CONVERT(datetime2(0),CONVERT(date,@momento));
+ DECLARE @ultimaConciliacion datetime2(0)=(SELECT MAX(FechaRegistro) FROM dbo.FIN_CONCILIACION);
+ IF @ultimaConciliacion>@ultimoCierre SET @ultimoCierre=@ultimaConciliacion;
+END;
 SELECT @momento MomentoCierre;
-SELECT Clave,Monto,CuentaOrigen FROM (
- SELECT CAST('M:'+CONVERT(varchar(20),m.IdMovimiento) AS varchar(30)) Clave,m.Monto,m.CuentaOrigen,m.FechaRegistro
+SELECT Clave,Monto,CuentaOrigen,Concepto,OrigenEfectivo FROM (
+ SELECT CAST('M:'+CONVERT(varchar(20),m.IdMovimiento) AS varchar(30)) Clave,m.Monto,m.CuentaOrigen,m.Concepto,m.OrigenEfectivo,m.FechaRegistro
  FROM dbo.FIN_MOVIMIENTO m WITH(UPDLOCK,HOLDLOCK)
  WHERE m.IdBanco IS NULL AND m.OrigenEfectivo IN ('Caja','Capital','Ganancia') AND m.Anulado=0 AND m.FechaRegistro>@ultimoCierre AND m.FechaRegistro<=@momento
  UNION ALL
- SELECT CAST('P:'+CONVERT(varchar(20),p.IdPagoGastoPersonal) AS varchar(30)),p.Monto,p.CuentaOrigen,p.FechaRegistro
+ SELECT CAST('P:'+CONVERT(varchar(20),p.IdPagoGastoPersonal) AS varchar(30)),p.Monto,p.CuentaOrigen,COALESCE(NULLIF(p.Observaciones,''),g.Nombre,'Pago registrado'),p.OrigenEfectivo,p.FechaRegistro
  FROM dbo.PAGO_GASTO_PERSONAL p WITH(UPDLOCK,HOLDLOCK)
+ LEFT JOIN dbo.GASTO_PERSONAL_PERIODO gp ON gp.IdPeriodoGastoPersonal=p.IdPeriodoGastoPersonal
+ LEFT JOIN dbo.GASTO_PERSONAL g ON g.IdGastoPersonal=gp.IdGastoPersonal
  WHERE p.IdBanco IS NULL AND p.OrigenEfectivo IN ('Caja','Capital','Ganancia') AND p.Anulado=0 AND p.FechaRegistro>@ultimoCierre AND p.FechaRegistro<=@momento
-) pending ORDER BY FechaRegistro;", connection, transaction))
+ ) pending ORDER BY FechaRegistro;
+SELECT c.IdCierreTemporal,c.CapitalAsignado-c.SalidasCapitalCaja,c.PersonalAsignado-c.SalidasGananciaCaja
+FROM dbo.VW_FIN_CIERRE_ACTIVO c
+WHERE c.Conciliado=0 AND c.CapitalAsignado-c.SalidasCapitalCaja+c.PersonalAsignado-c.SalidasGananciaCaja>0
+ AND NOT EXISTS(SELECT 1 FROM dbo.FIN_DEPOSITO_LOTE_CIERRE x JOIN dbo.FIN_DEPOSITO_LOTE l ON l.IdLote=x.IdLote WHERE x.IdCierreTemporal=c.IdCierreTemporal AND l.Anulado=0)
+ORDER BY c.FechaCierre,c.IdCierreTemporal;", connection, transaction))
                     await using (var reader = await pendingCommand.ExecuteReaderAsync())
                     {
                         await reader.ReadAsync();
                         closeAt = reader.GetDateTime(0);
                         await reader.NextResultAsync();
-                        var pending = new Dictionary<string, (decimal Amount, bool IsGain)>(StringComparer.OrdinalIgnoreCase);
-                        while (await reader.ReadAsync()) pending[reader.GetString(0)] = (reader.GetDecimal(1), !reader.IsDBNull(2) && reader.GetString(2) == "Personal");
+                        while (await reader.ReadAsync()) pending[reader.GetString(0)] = (reader.GetDecimal(1), !reader.IsDBNull(2) && reader.GetString(2) == "Personal", reader.IsDBNull(3) ? "Pago registrado" : reader.GetString(3), reader.IsDBNull(4) ? "Caja" : reader.GetString(4));
                         var visibleList = request.SalidasVisibles ?? new List<string>();
                         var visibleKeys = new HashSet<string>(visibleList, StringComparer.OrdinalIgnoreCase);
-                        var selectedKeys = request.SalidasAjustar ?? new List<string>();
                         if (visibleKeys.Count != visibleList.Count || !visibleKeys.SetEquals(pending.Keys) || selectedKeys.Count != selectedKeys.Distinct(StringComparer.OrdinalIgnoreCase).Count() || selectedKeys.Any(key => string.IsNullOrWhiteSpace(key) || !pending.ContainsKey(key)))
                         {
                             await transaction.RollbackAsync();
@@ -288,6 +340,28 @@ SELECT Clave,Monto,CuentaOrigen FROM (
                             cashOutflows += item.Amount;
                             if (item.IsGain) cashGainOutflows += item.Amount; else cashCapitalOutflows += item.Amount;
                         }
+                        await reader.NextResultAsync();
+                        var closings = new Dictionary<int, (decimal Capital, decimal Ganancia)>();
+                        while (await reader.ReadAsync()) closings[reader.GetInt32(0)] = (reader.GetDecimal(1), reader.GetDecimal(2));
+                        var visibleClosings = request.CierresDepositoVisibles ?? new List<int>();
+                        var visibleClosingIds = new HashSet<int>(visibleClosings);
+                        var selectedClosings = request.CierresDepositoIncluidos ?? new List<int>();
+                        if (visibleClosingIds.Count != visibleClosings.Count || !visibleClosingIds.SetEquals(closings.Keys) || selectedClosings.Count != selectedClosings.Distinct().Count() || selectedClosings.Any(id => !closings.ContainsKey(id)))
+                        {
+                            await transaction.RollbackAsync();
+                            return Conflict(new { mensaje = "La lista de depósitos pendientes cambió. Actualiza el cierre y revisa cuáles están dentro del efectivo contado." });
+                        }
+                        foreach (var id in selectedClosings)
+                        {
+                            var item = closings[id];
+                            if (item.Capital < 0 || item.Ganancia < 0)
+                            {
+                                await transaction.RollbackAsync();
+                                return Conflict(new { mensaje = $"El cierre #{id} tiene un fondo pendiente negativo. Revisa ese cierre antes de incluirlo." });
+                            }
+                            carryoverFunds[id] = item;
+                            cashCarryover += item.Capital + item.Ganancia;
+                        }
                     }
                     if (Math.Abs(cashOutflows - request.SalidasEfectivoEsperadas) >= 0.005m)
                     {
@@ -295,7 +369,7 @@ SELECT Clave,Monto,CuentaOrigen FROM (
                         return Conflict(new { mensaje = "Se registraron nuevos pagos en efectivo desde que abriste el cierre. Actualiza el resumen y vuelve a revisar el cálculo." });
                     }
 
-                    var sales = request.EfectivoContado + cashOutflows - request.EfectivoInicial;
+                    var sales = request.EfectivoContado + cashOutflows - cashCarryover - request.EfectivoInicial;
                     if (sales < 0 || sales > MaxAmount)
                     {
                         await transaction.RollbackAsync();
@@ -306,16 +380,58 @@ SELECT Clave,Monto,CuentaOrigen FROM (
                     var capital = Math.Round((sales * CapitalShare) / QuarterPeso, 0, MidpointRounding.AwayFromZero) * QuarterPeso;
                     capital = Math.Min(capital, sales);
                     var personal = sales - capital;
-                    await using var command = new SqlCommand(@"INSERT dbo.FIN_CIERRE_TEMPORAL(FechaCierre,Ventas,CapitalAsignado,PersonalAsignado,IdUsuario,EfectivoInicial,EfectivoContado,SalidasCaja,SalidasCapitalCaja,SalidasGananciaCaja)
-VALUES(@fecha,@ventas,@capital,@personal,@usuario,@efectivoInicial,@efectivoContado,@salidasCaja,@salidasCapital,@salidasGanancia); SELECT CONVERT(int,SCOPE_IDENTITY());", connection, transaction);
+                    await using var command = new SqlCommand(@"INSERT dbo.FIN_CIERRE_TEMPORAL(FechaCierre,Ventas,CapitalAsignado,PersonalAsignado,IdUsuario,EfectivoInicial,EfectivoContado,SalidasCaja,SalidasCapitalCaja,SalidasGananciaCaja,MontoCierresPendientes)
+VALUES(@fecha,@ventas,@capital,@personal,@usuario,@efectivoInicial,@efectivoContado,@salidasCaja,@salidasCapital,@salidasGanancia,@cierresPendientes); SELECT CONVERT(int,SCOPE_IDENTITY());", connection, transaction);
                     command.Parameters.Add("@fecha", SqlDbType.DateTime2).Value = closeAt;
                     AddMoney(command, "@ventas", sales); AddMoney(command, "@capital", capital); AddMoney(command, "@personal", personal);
                     AddMoney(command, "@efectivoInicial", request.EfectivoInicial); AddMoney(command, "@efectivoContado", request.EfectivoContado); AddMoney(command, "@salidasCaja", cashOutflows);
                     AddMoney(command, "@salidasCapital", cashCapitalOutflows); AddMoney(command, "@salidasGanancia", cashGainOutflows);
+                    AddMoney(command, "@cierresPendientes", cashCarryover);
                     command.Parameters.Add("@usuario", SqlDbType.Int).Value = UserId.Value;
                     var id = Convert.ToInt32(await command.ExecuteScalarAsync());
+                    foreach (var pair in pending)
+                    {
+                        var key = pair.Key;
+                        var separator = key.IndexOf(':');
+                        if (separator <= 0 || !int.TryParse(key.Substring(separator + 1), out var sourceId)) throw new InvalidOperationException("No se pudo identificar una salida para guardar su detalle de auditoría.");
+                        var isMovement = key.StartsWith("M:", StringComparison.OrdinalIgnoreCase);
+                        var adjusted = selectedKeys.Contains(key, StringComparer.OrdinalIgnoreCase);
+                        await using var detail = new SqlCommand(@"INSERT dbo.FIN_CIERRE_SALIDA(IdCierreTemporal,IdMovimiento,IdPagoGastoPersonal,Concepto,Monto,Fondo,OrigenEfectivo,Ajustada)
+VALUES(@cierre,@movimiento,@pago,@concepto,@monto,@fondo,@origen,@ajustada);", connection, transaction);
+                        detail.Parameters.Add("@cierre", SqlDbType.Int).Value = id;
+                        detail.Parameters.Add("@movimiento", SqlDbType.Int).Value = isMovement ? (object)sourceId : DBNull.Value;
+                        detail.Parameters.Add("@pago", SqlDbType.Int).Value = isMovement ? DBNull.Value : (object)sourceId;
+                        detail.Parameters.Add("@concepto", SqlDbType.VarChar, 150).Value = pair.Value.Concept;
+                        AddMoney(detail, "@monto", pair.Value.Amount);
+                        detail.Parameters.Add("@fondo", SqlDbType.VarChar, 12).Value = pair.Value.IsGain ? "Ganancia" : "Capital";
+                        detail.Parameters.Add("@origen", SqlDbType.VarChar, 20).Value = pair.Value.Origin;
+                        detail.Parameters.Add("@ajustada", SqlDbType.Bit).Value = adjusted;
+                        await detail.ExecuteNonQueryAsync();
+                    }
+                    foreach (var item in carryoverFunds)
+                    {
+                        await using var detail = new SqlCommand(@"INSERT dbo.FIN_CIERRE_ARRASTRE(IdCierreNuevo,IdCierrePendiente,CapitalNeto,GananciaNeta)
+VALUES(@nuevo,@pendiente,@capital,@ganancia);", connection, transaction);
+                        detail.Parameters.Add("@nuevo", SqlDbType.Int).Value = id;
+                        detail.Parameters.Add("@pendiente", SqlDbType.Int).Value = item.Key;
+                        AddMoney(detail, "@capital", item.Value.Capital);
+                        AddMoney(detail, "@ganancia", item.Value.Ganancia);
+                        await detail.ExecuteNonQueryAsync();
+                    }
+                    await using (var correctionCommand = new SqlCommand(@"SELECT TOP(1) IdCierreOriginal FROM dbo.FIN_CIERRE_CORRECCION WITH(UPDLOCK,HOLDLOCK) WHERE IdCierreReemplazo IS NULL ORDER BY FechaRegistro DESC;", connection, transaction))
+                    {
+                        var pendingCorrection = await correctionCommand.ExecuteScalarAsync();
+                        if (pendingCorrection != null && pendingCorrection != DBNull.Value)
+                        {
+                            replacedClosingId = Convert.ToInt32(pendingCorrection);
+                            await using var link = new SqlCommand("UPDATE dbo.FIN_CIERRE_CORRECCION SET IdCierreReemplazo=@nuevo WHERE IdCierreOriginal=@original AND IdCierreReemplazo IS NULL;", connection, transaction);
+                            link.Parameters.Add("@nuevo", SqlDbType.Int).Value = id;
+                            link.Parameters.Add("@original", SqlDbType.Int).Value = replacedClosingId.Value;
+                            if (await link.ExecuteNonQueryAsync() != 1) throw new InvalidOperationException("El vínculo de corrección cambió. Actualiza la página y vuelve a guardar el cierre.");
+                        }
+                    }
                     await transaction.CommitAsync();
-                    return Ok(new { id, ventas = sales, capital, personal, salidasEfectivo = cashOutflows, salidasIncluidasEnVentas = cashOutflows, mensaje = "Cierre guardado." });
+                    return Ok(new { id, ventas = sales, capital, personal, salidasEfectivo = cashOutflows, salidasIncluidasEnVentas = cashOutflows, cierresPendientesDescontados = cashCarryover, reemplazaCierre = replacedClosingId, mensaje = "Cierre guardado." });
                 }
                 catch
                 {
@@ -426,7 +542,7 @@ UPDATE dbo.FIN_DEPOSITO_TEMPORAL SET Anulado=1 WHERE IdDepositoTemporal=@id;", c
             var sourceAccount = isBank ? (source == "BAM" ? "Personal" : "Capital")
                 : source == "Capital" ? "Capital"
                 : source == "Ganancia" ? "Personal"
-                : "Personal";
+                : request.IdPeriodoGastoPersonal > 0 ? "Personal" : "Capital";
             var cashSource = isCash ? source : null;
             var paidFromCash = source == "Caja";
             if (request.Monto <= 0 || request.Monto > MaxAmount || request.Fecha == default || request.Fecha.Date > DateTime.Today || (!isCash && !isBank) || receipt.Length > 100 || (isBank && (string.IsNullOrWhiteSpace(receipt) || !request.IdBanco.HasValue || request.IdBanco <= 0)) || (isCash && request.IdBanco.HasValue))
@@ -454,8 +570,8 @@ SELECT b.Nombre,CASE WHEN UPPER(b.Nombre) LIKE '%BANRURAL%' THEN 'Capital' ELSE 
    +ISNULL((SELECT SUM(d.Ajuste) FROM dbo.FIN_CONCILIACION_DETALLE d WHERE d.IdBanco=b.IdBanco AND d.Fondo='Capital'),0)
  ELSE b.SaldoGananciaInicial
    +ISNULL((SELECT SUM(x.GananciaDepositada) FROM dbo.FIN_DEPOSITO_LOTE_CIERRE x JOIN dbo.FIN_DEPOSITO_LOTE l ON l.IdLote=x.IdLote WHERE l.IdBanco=b.IdBanco AND l.Anulado=0),0)
-   -ISNULL((SELECT SUM(t.Monto) FROM dbo.FIN_TRANSFERENCIA_BANCARIA t WHERE t.IdBancoOrigen=b.IdBanco AND t.Fondo='Ganancia' AND t.AfectaSaldo=1),0)
-   +ISNULL((SELECT SUM(t.Monto) FROM dbo.FIN_TRANSFERENCIA_BANCARIA t WHERE t.IdBancoDestino=b.IdBanco AND t.Fondo='Ganancia' AND t.AfectaSaldo=1),0)
+   -ISNULL((SELECT SUM(t.Monto) FROM dbo.FIN_TRANSFERENCIA_BANCARIA t WHERE t.IdBancoOrigen=b.IdBanco AND t.Fondo IN ('Personal','Ganancia') AND t.AfectaSaldo=1),0)
+   +ISNULL((SELECT SUM(t.Monto) FROM dbo.FIN_TRANSFERENCIA_BANCARIA t WHERE t.IdBancoDestino=b.IdBanco AND t.Fondo IN ('Personal','Ganancia') AND t.AfectaSaldo=1),0)
    -ISNULL((SELECT SUM(m.Monto) FROM dbo.FIN_MOVIMIENTO m WHERE m.IdBanco=b.IdBanco AND m.Anulado=0 AND m.CuentaOrigen='Personal'),0)
    -ISNULL((SELECT SUM(p.Monto) FROM dbo.PAGO_GASTO_PERSONAL p WHERE p.IdBanco=b.IdBanco AND p.Anulado=0 AND p.CuentaOrigen='Personal'),0)
    +ISNULL((SELECT SUM(d.Ajuste) FROM dbo.FIN_CONCILIACION_DETALLE d WHERE d.IdBanco=b.IdBanco AND d.Fondo='Ganancia'),0)
@@ -540,20 +656,22 @@ FROM dbo.GASTO_PERSONAL g WHERE g.Activo=1 AND NOT EXISTS(SELECT 1 FROM dbo.GAST
         private static void AddMoney(SqlCommand command, string name, decimal value)
         { var p = command.Parameters.Add(name, SqlDbType.Decimal); p.Precision = 12; p.Scale = 2; p.Value = value; }
 
-        public sealed class ClosingRequest { public decimal EfectivoInicial { get; set; } public decimal EfectivoContado { get; set; } public decimal SalidasEfectivoEsperadas { get; set; } public decimal CapitalContado { get; set; } public decimal GananciaContada { get; set; } public decimal EfectivoVentasContado { get; set; } public List<string>? SalidasVisibles { get; set; } public List<string>? SalidasAjustar { get; set; } }
+        public sealed class ClosingRequest { public decimal EfectivoInicial { get; set; } public decimal EfectivoContado { get; set; } public decimal SalidasEfectivoEsperadas { get; set; } public decimal CapitalContado { get; set; } public decimal GananciaContada { get; set; } public decimal EfectivoVentasContado { get; set; } public List<string>? SalidasVisibles { get; set; } public List<string>? SalidasAjustar { get; set; } public List<int>? CierresDepositoVisibles { get; set; } public List<int>? CierresDepositoIncluidos { get; set; } }
         public class DepositRequest { public string? Cuenta { get; set; } public decimal Monto { get; set; } public DateTime Fecha { get; set; } public string? Comprobante { get; set; } }
         public sealed class DepositCorrectionRequest : DepositRequest { public string? Motivo { get; set; } }
         public sealed class DepositCancelRequest { public string? Motivo { get; set; } }
         public sealed class ExpenseRequest { public string? OrigenPago { get; set; } public int? IdBanco { get; set; } public int IdPeriodoGastoPersonal { get; set; } public decimal Monto { get; set; } public DateTime Fecha { get; set; } public string? Concepto { get; set; } public string? Comprobante { get; set; } }
         public sealed class PersonalExpense { public int IdPeriodo { get; set; } public string Nombre { get; set; } = ""; public decimal Saldo { get; set; } }
-        public sealed class CloseAudit { public int Id { get; set; } public string Fecha { get; set; } = ""; public string FechaIso { get; set; } = ""; public string Tipo { get; set; } = ""; public decimal Ventas { get; set; } public decimal? Capital { get; set; } public decimal? Ganancia { get; set; } public string Responsable { get; set; } = ""; public string Cuenta { get; set; } = ""; public string Comprobante { get; set; } = ""; public bool Anulado { get; set; } public decimal SalidasCapital { get; set; } public decimal SalidasGanancia { get; set; } }
+        public sealed class CloseAudit { public int Id { get; set; } public string Fecha { get; set; } = ""; public string FechaIso { get; set; } = ""; public string Tipo { get; set; } = ""; public decimal Ventas { get; set; } public decimal? Capital { get; set; } public decimal? Ganancia { get; set; } public string Responsable { get; set; } = ""; public string Cuenta { get; set; } = ""; public string Comprobante { get; set; } = ""; public bool Anulado { get; set; } public decimal SalidasCapital { get; set; } public decimal SalidasGanancia { get; set; } public decimal CierresPendientesIncluidos { get; set; } public int? IdCierreReemplazo { get; set; } public string MotivoAnulacion { get; set; } = ""; }
+        public sealed class PendingClosingCash { public int Id { get; set; } public string Fecha { get; set; } = ""; public decimal CapitalNeto { get; set; } public decimal GananciaNeta { get; set; } public string Responsable { get; set; } = ""; }
+        public sealed class PendingCloseCorrection { public int IdCierreOriginal { get; set; } public string Fecha { get; set; } = ""; }
         public sealed class FinanceSummary
         {
             public string Responsable { get; set; } = ""; public string Fecha { get; set; } = ""; public string Mes { get; set; } = "";
             public decimal Capital { get; set; } public decimal CapitalGeneradoTotal { get; set; } public decimal Personal { get; set; } public decimal PersonalGeneradoTotal { get; set; } public decimal DepositadoCapital { get; set; } public decimal DepositadoPersonal { get; set; } public decimal CapitalDepositosMasCaja { get; set; } public decimal GananciaDepositosMasCaja { get; set; }
             public decimal ObligacionesMes { get; set; } public decimal PagadoPersonal { get; set; } public decimal AsignadoPersonalMes { get; set; } public decimal VentasManualMes { get; set; }
             public decimal VentasMesTotal { get; set; } public decimal CapitalGeneradoMes { get; set; } public decimal SalidasCapitalMes { get; set; } public decimal SalidasPersonalMes { get; set; } public decimal SalidasEfectivoPendientes { get; set; } public decimal SalidasCapitalEfectivoPendientes { get; set; } public decimal SalidasGananciaEfectivoPendientes { get; set; } public decimal SalidasCajaVentasPendientes { get; set; }
-            public decimal PendienteDepositoCapital { get; set; } public decimal PendienteDepositoGanancia { get; set; } public List<FinanceBankBalance> Bancos { get; } = new List<FinanceBankBalance>(); public List<CashOutflowDetail> SalidasEfectivoDetalle { get; } = new List<CashOutflowDetail>();
+            public decimal PendienteDepositoCapital { get; set; } public decimal PendienteDepositoGanancia { get; set; } public List<FinanceBankBalance> Bancos { get; } = new List<FinanceBankBalance>(); public List<CashOutflowDetail> SalidasEfectivoDetalle { get; } = new List<CashOutflowDetail>(); public List<PendingClosingCash> CierresPendientes { get; } = new List<PendingClosingCash>(); public PendingCloseCorrection? CorreccionPendiente { get; set; }
             public string ProximoGasto { get; set; } = ""; public string FechaProximoGasto { get; set; } = "";
             public List<PersonalExpense> Gastos { get; } = new List<PersonalExpense>();
         }

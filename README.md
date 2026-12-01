@@ -18,7 +18,9 @@ Aplicación de escritorio para administrar ventas, compras e inventario. Está d
 - `CapaNegocio`: validaciones y lógica del sistema.
 - `CapaDatos`: acceso a SQL Server.
 - `CapaEntidad`: modelos de datos.
-- `query.sql`: script de instalación limpia de la base de datos.
+- `query.sql`: instalación limpia de Forms y sus tablas financieras base. También crea la lista de páginas web que Forms administra desde Usuarios, pero no instala los módulos web.
+- `DOTNET/query.sql`: complemento de cierres web, depósitos por lote, bancos, transferencias, salidas bancarias y conciliación; se ejecuta después de `query.sql`.
+- `instalacion_completa.sql`: instalación limpia de Forms y web en un solo archivo.
 - `PASOS_USUARIO_SQL_SERVER.txt`: configuración del usuario de SQL Server para la aplicación.
 - `Instalador.iss`: fuente del instalador de Windows.
 
@@ -37,15 +39,19 @@ Aplicación de escritorio para administrar ventas, compras e inventario. Está d
 Estos pasos se ejecutan **una sola vez en la computadora servidor**:
 
 1. Abre SSMS y conéctate a la instancia de SQL Server que alojará la base.
-2. Abre `query.sql` y ejecuta el archivo completo. Crea `DBSISTEMA_VENTA`, sus tablas, procedimientos y datos iniciales de ejemplo.
-3. Sigue `PASOS_USUARIO_SQL_SERVER.txt` para habilitar la autenticación SQL y crear o actualizar el login de la aplicación.
-4. Si se conectarán otras computadoras, habilita TCP/IP para la instancia y permite el puerto configurado (habitualmente `1433`) en el firewall de Windows para la red local.
+2. Elige **un solo camino** para crear la base:
+   - Solo Forms: ejecuta `query.sql`.
+   - Forms y módulos web desde cero: ejecuta únicamente `instalacion_completa.sql`.
+3. Si ya instalaste Forms y ahora habilitarás la parte web, ejecuta `DOTNET/query.sql` una vez sobre esa misma base.
+4. Sigue `PASOS_USUARIO_SQL_SERVER.txt` y configura la conexión de SQL Server para los equipos cliente.
 
-**Importante:** `query.sql` es para una instalación limpia. Si `DBSISTEMA_VENTA` ya existe, no vuelvas a ejecutar el archivo completo sobre esa instancia: el `CREATE DATABASE` fallará. Haz una copia de seguridad antes de cualquier cambio de esquema.
+`query.sql` contiene lo necesario para Forms, incluidas las tablas de permisos web que se administran desde Usuarios y las finanzas base de Forms. No crea los bancos, depósitos por lote ni conciliaciones del módulo ASP.NET Core. La columna opcional `ImagenRuta` se conserva porque Forms la consulta; subir y servir fotografías desde la web requiere el servicio ASP.NET Core.
 
-Para actualizar una base existente con las validaciones actuales de Forms, ejecuta una vez `migracion_validar_stock_venta.sql`, `migracion_validar_compra_forms.sql` y `migracion_devoluciones_forms.sql` sobre `DBSISTEMA_VENTA` antes de usar la versión nueva. No vuelvas a ejecutar `query.sql` completo sobre una base con datos.
+**Importante:** los dos scripts de instalación limpia (`query.sql` e `instalacion_completa.sql`) crean `DBSISTEMA_VENTA`; no los ejecutes sobre una base que ya existe. No ejecutes `DOTNET/query.sql` además de `instalacion_completa.sql`. Antes de actualizar una base existente, crea una copia de seguridad y usa un script de migración preparado para la versión exacta de esa base; un script de instalación limpia no sirve como migración.
 
-El esquema de caja del cierre temporal (efectivo inicial/contado y salidas) y el origen de fondos de cada salida ya están incluidos en `query.sql` para instalaciones nuevas. Para actualizar una base existente, ejecuta primero `migracion_finanzas_temporal.sql` solo si todavía no existen las tablas temporales; después ejecuta `DOTNET/migracion_finanzas_caja_cuentas.sql` una vez para agregar las columnas nuevas sin borrar los datos existentes.
+Si la base ya tiene Forms y el módulo web, actualiza estos campos financieros con `DOTNET/migracion_finanzas_cierres_depositos.sql`, después de respaldar la base. La migración conserva los registros, reconstruye la marca de cierres conciliados usando el historial de conciliaciones y valida que el detalle reconstruido de cada depósito coincida con su boleta. Si encuentra salidas históricas sin desglose por fondo o una diferencia en un depósito, revierte todos sus cambios y se detiene para revisión.
+
+Los archivos `CapaPresentacion/query.sql` y `CapaPresentacion/querys.sql` son copias antiguas y no forman parte de este flujo; no los uses para instalaciones nuevas.
 
 El script incluye datos de ejemplo, entre ellos usuarios de prueba:
 

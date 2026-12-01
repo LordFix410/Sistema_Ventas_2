@@ -18,7 +18,6 @@ namespace CapaPresentacion
     public partial class frmReporteCompras : Form
     {
 
-        private CN_ReporteNegocio negocio = new CN_ReporteNegocio();
         public frmReporteCompras()
         {
             InitializeComponent();

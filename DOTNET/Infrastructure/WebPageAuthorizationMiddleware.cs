@@ -109,12 +109,14 @@ FROM dbo.USUARIO u WHERE u.IdUsuario=@usuario AND u.Estado=1;", connection);
                 case "depositos.html": return "depositos.html";
                 case "salidas.html": return "salidas.html";
                 case "conciliacion.html": return "conciliacion.html";
+                case "corregir-cierres.html": return "corregir-cierres.html";
                 case "productos.html": return "productos.html";
                 case "venta.html": return "venta.html";
             }
             if (path.StartsWith("/api/productos", StringComparison.OrdinalIgnoreCase)) return "productos.html";
             if (path.StartsWith("/api/ventas-moviles", StringComparison.OrdinalIgnoreCase)) return "venta.html";
             if (path.StartsWith("/api/finanzas/conciliaciones", StringComparison.OrdinalIgnoreCase)) return "conciliacion.html";
+            if (path.StartsWith("/api/finanzas/correcciones-cierres", StringComparison.OrdinalIgnoreCase)) return "corregir-cierres.html";
             if (path.StartsWith("/api/finanzas/operaciones/salidas", StringComparison.OrdinalIgnoreCase) ||
                 path.StartsWith("/api/finanzas/salidas", StringComparison.OrdinalIgnoreCase)) return "salidas.html";
             if (path.StartsWith("/api/finanzas/operaciones", StringComparison.OrdinalIgnoreCase) ||

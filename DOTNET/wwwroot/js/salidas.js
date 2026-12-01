@@ -156,7 +156,7 @@
       amount,
       expenseName,
       source,
-      fund: source === 'Capital' || source === 'Banrural' ? 'Capital' : 'Ganancia',
+      fund: source === 'Capital' || source === 'Banrural' || (source === 'Caja' && isOther) ? 'Capital' : 'Ganancia',
       receipt: String(values.get('comprobante') || '').trim(),
       bankId: bank ? selectedBank.id : null,
       periodId: isOther ? 0 : Number(selected.dataset.periodId),

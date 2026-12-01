@@ -64,6 +64,7 @@ SELECT c.IdCierreTemporal,c.FechaCierre,c.Ventas,c.CapitalAsignado,c.PersonalAsi
        c.CapitalAsignado-c.SalidasCapitalCaja,c.PersonalAsignado-c.SalidasGananciaCaja,c.SalidasCapitalCaja,c.SalidasGananciaCaja
 FROM dbo.FIN_CIERRE_TEMPORAL c LEFT JOIN dbo.USUARIO u ON u.IdUsuario=c.IdUsuario
 WHERE c.Conciliado=0
+ AND NOT EXISTS(SELECT 1 FROM dbo.FIN_CIERRE_CORRECCION r WHERE r.IdCierreOriginal=c.IdCierreTemporal)
  AND NOT EXISTS(SELECT 1 FROM dbo.FIN_DEPOSITO_LOTE_CIERRE x JOIN dbo.FIN_DEPOSITO_LOTE l ON l.IdLote=x.IdLote WHERE x.IdCierreTemporal=c.IdCierreTemporal AND l.Anulado=0)
 ORDER BY c.FechaCierre,c.IdCierreTemporal;", connection))
                 await using (var reader = await command.ExecuteReaderAsync())
@@ -108,8 +109,8 @@ SELECT b.IdBanco,b.Nombre,f.Cuenta,
    +ISNULL((SELECT SUM(d.Ajuste) FROM dbo.FIN_CONCILIACION_DETALLE d WHERE d.IdBanco=b.IdBanco AND d.Fondo='Capital'),0)
  ELSE b.SaldoGananciaInicial
    +ISNULL((SELECT SUM(x.GananciaDepositada) FROM dbo.FIN_DEPOSITO_LOTE_CIERRE x JOIN dbo.FIN_DEPOSITO_LOTE l ON l.IdLote=x.IdLote WHERE l.IdBanco=b.IdBanco AND l.Anulado=0),0)
-   -ISNULL((SELECT SUM(t.Monto) FROM dbo.FIN_TRANSFERENCIA_BANCARIA t WHERE t.IdBancoOrigen=b.IdBanco AND t.Fondo='Ganancia' AND t.AfectaSaldo=1),0)
-   +ISNULL((SELECT SUM(t.Monto) FROM dbo.FIN_TRANSFERENCIA_BANCARIA t WHERE t.IdBancoDestino=b.IdBanco AND t.Fondo='Ganancia' AND t.AfectaSaldo=1),0)
+   -ISNULL((SELECT SUM(t.Monto) FROM dbo.FIN_TRANSFERENCIA_BANCARIA t WHERE t.IdBancoOrigen=b.IdBanco AND t.Fondo IN ('Personal','Ganancia') AND t.AfectaSaldo=1),0)
+   +ISNULL((SELECT SUM(t.Monto) FROM dbo.FIN_TRANSFERENCIA_BANCARIA t WHERE t.IdBancoDestino=b.IdBanco AND t.Fondo IN ('Personal','Ganancia') AND t.AfectaSaldo=1),0)
    -ISNULL((SELECT SUM(m.Monto) FROM dbo.FIN_MOVIMIENTO m WHERE m.IdBanco=b.IdBanco AND m.Anulado=0 AND m.CuentaOrigen='Personal'),0)
    -ISNULL((SELECT SUM(p.Monto) FROM dbo.PAGO_GASTO_PERSONAL p WHERE p.IdBanco=b.IdBanco AND p.Anulado=0 AND p.CuentaOrigen='Personal'),0)
    +ISNULL((SELECT SUM(d.Ajuste) FROM dbo.FIN_CONCILIACION_DETALLE d WHERE d.IdBanco=b.IdBanco AND d.Fondo='Ganancia'),0)
@@ -160,7 +161,7 @@ ORDER BY CASE WHEN f.Cuenta='Ganancia' THEN 0 ELSE 1 END;", connection))
                     var ids = string.Join(",", request.IdsCierre.Distinct());
                     await using (var verify = new SqlCommand($@"
 IF NOT EXISTS(SELECT 1 FROM dbo.FIN_BANCO_TEMPORAL WITH(UPDLOCK,HOLDLOCK) WHERE IdBanco=@banco AND Activo=1) THROW 51041,'No se encontró el banco seleccionado.',1;
-IF (SELECT COUNT(*) FROM dbo.FIN_CIERRE_TEMPORAL WITH(UPDLOCK,HOLDLOCK) WHERE IdCierreTemporal IN ({ids})) <> @cantidad THROW 51042,'Uno o más cierres ya no están disponibles.',1;
+IF (SELECT COUNT(*) FROM dbo.FIN_CIERRE_TEMPORAL c WITH(UPDLOCK,HOLDLOCK) WHERE c.IdCierreTemporal IN ({ids}) AND NOT EXISTS(SELECT 1 FROM dbo.FIN_CIERRE_CORRECCION r WHERE r.IdCierreOriginal=c.IdCierreTemporal)) <> @cantidad THROW 51042,'Uno o más cierres ya no están disponibles o fueron revertidos.',1;
 IF EXISTS(SELECT 1 FROM dbo.FIN_CIERRE_TEMPORAL WITH(UPDLOCK,HOLDLOCK) WHERE IdCierreTemporal IN ({ids}) AND Conciliado=1) THROW 51046,'Uno o más cierres ya quedaron incluidos en una conciliación; no se deben depositar otra vez.',1;
 IF EXISTS(SELECT 1 FROM dbo.FIN_DEPOSITO_LOTE_CIERRE x WITH(UPDLOCK,HOLDLOCK) JOIN dbo.FIN_DEPOSITO_LOTE l ON l.IdLote=x.IdLote WHERE x.IdCierreTemporal IN ({ids}) AND l.Anulado=0) THROW 51043,'Uno o más cierres ya están incluidos en otro depósito.',1;
 IF NOT EXISTS(SELECT 1 FROM dbo.FIN_CIERRE_TEMPORAL WHERE IdCierreTemporal IN ({ids}) AND Ventas>0) THROW 51050,'El total seleccionado debe ser mayor que cero.',1;", connection, (SqlTransaction)transaction))

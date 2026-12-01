@@ -46,14 +46,14 @@ WITH BankFunds AS (
  FROM dbo.FIN_BANCO_TEMPORAL b WHERE b.Activo=1
 ), FundTotals AS (
  SELECT 'Capital' Fondo,CAST(COALESCE((SELECT SUM(d.SaldoReal) FROM dbo.FIN_CONCILIACION_DETALLE d WHERE d.IdConciliacion=@corteId AND d.Fondo='Capital'),(SELECT ISNULL(SUM(SaldoCapitalInicial),0)+150.00 FROM dbo.FIN_BANCO_TEMPORAL WHERE Activo=1))
-   +ISNULL((SELECT SUM(CapitalAsignado) FROM dbo.FIN_CIERRE_TEMPORAL WHERE @corte IS NULL OR FechaRegistro>@corte),0)
+   +ISNULL((SELECT SUM(CapitalAsignado) FROM dbo.VW_FIN_CIERRE_ACTIVO WHERE @corte IS NULL OR FechaRegistro>@corte),0)
    +ISNULL((SELECT SUM(Monto) FROM dbo.FIN_AJUSTE_CUENTA_TEMPORAL WHERE Cuenta='Capital' AND (@corte IS NULL OR Fecha>@corte)),0)
    -ISNULL((SELECT SUM(Monto) FROM dbo.FIN_MOVIMIENTO WHERE IdBanco IS NULL AND Anulado=0 AND (@corte IS NULL OR FechaRegistro>@corte)),0)
    -ISNULL((SELECT SUM(Monto) FROM dbo.FIN_MOVIMIENTO WHERE IdBanco IS NOT NULL AND Anulado=0 AND CuentaOrigen IN ('Capital','Caja') AND (@corte IS NULL OR FechaRegistro>@corte)),0)
    -ISNULL((SELECT SUM(Monto) FROM dbo.PAGO_GASTO_PERSONAL WHERE CuentaOrigen='Capital' AND Anulado=0 AND (@corte IS NULL OR FechaRegistro>@corte)),0) AS decimal(12,2)) Total
  UNION ALL
  SELECT 'Ganancia',CAST(COALESCE((SELECT SUM(d.SaldoReal) FROM dbo.FIN_CONCILIACION_DETALLE d WHERE d.IdConciliacion=@corteId AND d.Fondo='Ganancia'),(SELECT ISNULL(SUM(SaldoGananciaInicial),0)+100.00 FROM dbo.FIN_BANCO_TEMPORAL WHERE Activo=1))
-   +ISNULL((SELECT SUM(PersonalAsignado) FROM dbo.FIN_CIERRE_TEMPORAL WHERE @corte IS NULL OR FechaRegistro>@corte),0)
+   +ISNULL((SELECT SUM(PersonalAsignado) FROM dbo.VW_FIN_CIERRE_ACTIVO WHERE @corte IS NULL OR FechaRegistro>@corte),0)
    +ISNULL((SELECT SUM(Monto) FROM dbo.FIN_AJUSTE_CUENTA_TEMPORAL WHERE Cuenta='Personal' AND (@corte IS NULL OR Fecha>@corte)),0)
    -ISNULL((SELECT SUM(Monto) FROM dbo.FIN_MOVIMIENTO WHERE IdBanco IS NULL AND Anulado=0 AND (@corte IS NULL OR FechaRegistro>@corte)),0)
    -ISNULL((SELECT SUM(Monto) FROM dbo.FIN_MOVIMIENTO WHERE IdBanco IS NOT NULL AND Anulado=0 AND CuentaOrigen='Personal' AND (@corte IS NULL OR FechaRegistro>@corte)),0)
@@ -94,7 +94,8 @@ GROUP BY c.IdConciliacion,c.Fecha,c.Motivo,c.FechaRegistro,u.NombreCompleto ORDE
  c.CapitalAsignado-c.SalidasCapitalCaja CapitalNeto,
  c.PersonalAsignado-c.SalidasGananciaCaja GananciaNeta,c.Conciliado
 FROM dbo.FIN_CIERRE_TEMPORAL c
-WHERE NOT EXISTS(SELECT 1 FROM dbo.FIN_DEPOSITO_LOTE_CIERRE x JOIN dbo.FIN_DEPOSITO_LOTE l ON l.IdLote=x.IdLote WHERE x.IdCierreTemporal=c.IdCierreTemporal AND l.Anulado=0)
+WHERE NOT EXISTS(SELECT 1 FROM dbo.FIN_CIERRE_CORRECCION r WHERE r.IdCierreOriginal=c.IdCierreTemporal)
+ AND NOT EXISTS(SELECT 1 FROM dbo.FIN_DEPOSITO_LOTE_CIERRE x JOIN dbo.FIN_DEPOSITO_LOTE l ON l.IdLote=x.IdLote WHERE x.IdCierreTemporal=c.IdCierreTemporal AND l.Anulado=0)
 ORDER BY c.FechaCierre DESC,c.IdCierreTemporal DESC;", connection))
                 await using (var reader = await command.ExecuteReaderAsync()) while (await reader.ReadAsync())
                     unlinkedClosings.Add(new { id = reader.GetInt32(0), fecha = reader.GetDateTime(1).ToString("yyyy-MM-dd"), ventas = reader.GetDecimal(2), capital = reader.GetDecimal(3), ganancia = reader.GetDecimal(4), marcadoComoDepositado = reader.GetBoolean(5) });
@@ -134,6 +135,7 @@ ORDER BY c.FechaCierre DESC,c.IdCierreTemporal DESC;", connection))
                         var placeholders = closureStates.Select((_, index) => "@cierre" + index).ToArray();
                         await using (var validateClosings = new SqlCommand($@"SELECT COUNT(*) FROM dbo.FIN_CIERRE_TEMPORAL c WITH(UPDLOCK,HOLDLOCK)
 WHERE c.IdCierreTemporal IN ({string.Join(",", placeholders)}) AND c.FechaCierre<DATEADD(day,1,@fecha)
+ AND NOT EXISTS(SELECT 1 FROM dbo.FIN_CIERRE_CORRECCION r WHERE r.IdCierreOriginal=c.IdCierreTemporal)
  AND NOT EXISTS(SELECT 1 FROM dbo.FIN_DEPOSITO_LOTE_CIERRE x JOIN dbo.FIN_DEPOSITO_LOTE l ON l.IdLote=x.IdLote WHERE x.IdCierreTemporal=c.IdCierreTemporal AND l.Anulado=0);", connection, transaction))
                         {
                             validateClosings.Parameters.Add("@fecha", SqlDbType.Date).Value = request.Fecha.Date;
@@ -160,8 +162,10 @@ WHERE c.IdCierreTemporal IN ({string.Join(",", placeholders)}) AND c.FechaCierre
                     }
                     // El saldo real guardado es el nuevo punto de partida. Todo cierre anterior
                     // queda absorbido por ese saldo y no puede volver a cobrarse como pendiente.
-                    await using (var settleClosings = new SqlCommand(@"UPDATE dbo.FIN_CIERRE_TEMPORAL SET Conciliado=1
-WHERE FechaCierre<DATEADD(day,1,@fecha) AND Conciliado=0;", connection, transaction))
+                    await using (var settleClosings = new SqlCommand(@"UPDATE c SET Conciliado=1
+FROM dbo.FIN_CIERRE_TEMPORAL c
+WHERE c.FechaCierre<DATEADD(day,1,@fecha) AND c.Conciliado=0
+ AND NOT EXISTS(SELECT 1 FROM dbo.FIN_CIERRE_CORRECCION r WHERE r.IdCierreOriginal=c.IdCierreTemporal);", connection, transaction))
                     {
                         settleClosings.Parameters.Add("@fecha", SqlDbType.Date).Value = request.Fecha.Date;
                         await settleClosings.ExecuteNonQueryAsync();

@@ -18,7 +18,7 @@ namespace ImagenPDF.Controllers
     [Route("api/productos")]
     public sealed class ProductosController : ControllerBase
     {
-        private static readonly string[] WebPageCodes = { "dashboard.html", "finanzas.html", "depositos.html", "salidas.html", "conciliacion.html", "productos.html", "venta.html" };
+        private static readonly string[] WebPageCodes = { "dashboard.html", "finanzas.html", "depositos.html", "salidas.html", "conciliacion.html", "productos.html", "venta.html", "corregir-cierres.html" };
         private readonly IConfiguration _configuration;
         private readonly ILogger<ProductosController> _logger;
         private readonly IWebHostEnvironment _environment;
