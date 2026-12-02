@@ -44,9 +44,11 @@ SELECT TOP(100) c.IdCierreTemporal,c.FechaCierre,c.Ventas,c.CapitalAsignado,c.Pe
        CASE WHEN r.IdCorreccion IS NULL THEN CAST(0 AS bit) ELSE CAST(1 AS bit) END Revertido,
        r.IdCierreReemplazo,r.Motivo,r.FechaRegistro,ur.NombreCompleto UsuarioReversion,
        CASE WHEN EXISTS(SELECT 1 FROM dbo.FIN_DEPOSITO_LOTE_CIERRE x JOIN dbo.FIN_DEPOSITO_LOTE l ON l.IdLote=x.IdLote WHERE x.IdCierreTemporal=c.IdCierreTemporal AND l.Anulado=0) THEN CAST(1 AS bit) ELSE CAST(0 AS bit) END Depositado,
+       CASE WHEN EXISTS(SELECT 1 FROM dbo.FIN_CIERRE_VENTA_BANCO v WHERE v.IdCierreTemporal=c.IdCierreTemporal) THEN CAST(1 AS bit) ELSE CAST(0 AS bit) END TieneVentaTransferencia,
        CASE WHEN c.IdCierreTemporal=@ultimoActivo AND c.Conciliado=0 AND r.IdCorreccion IS NULL
                   AND NOT EXISTS(SELECT 1 FROM dbo.FIN_CIERRE_CORRECCION p WHERE p.IdCierreReemplazo IS NULL)
                   AND NOT EXISTS(SELECT 1 FROM dbo.FIN_DEPOSITO_LOTE_CIERRE x JOIN dbo.FIN_DEPOSITO_LOTE l ON l.IdLote=x.IdLote WHERE x.IdCierreTemporal=c.IdCierreTemporal AND l.Anulado=0)
+                  AND NOT EXISTS(SELECT 1 FROM dbo.FIN_CIERRE_VENTA_BANCO v WHERE v.IdCierreTemporal=c.IdCierreTemporal)
             THEN CAST(1 AS bit) ELSE CAST(0 AS bit) END PuedeRevertir
 FROM dbo.FIN_CIERRE_TEMPORAL c
 LEFT JOIN dbo.USUARIO u ON u.IdUsuario=c.IdUsuario
@@ -75,7 +77,8 @@ ORDER BY c.FechaCierre DESC,c.IdCierreTemporal DESC;", connection);
                         fechaReversion = reader.IsDBNull(13) ? "" : reader.GetDateTime(13).ToString("dd/MM/yyyy HH:mm"),
                         usuarioReversion = reader.IsDBNull(14) ? "" : reader.GetString(14),
                         depositado = reader.GetBoolean(15),
-                        puedeRevertir = reader.GetBoolean(16)
+                        tieneVentaTransferencia = reader.GetBoolean(16),
+                        puedeRevertir = reader.GetBoolean(17)
                     });
                 }
                 return Ok(new { cierres = rows });
@@ -116,6 +119,7 @@ IF EXISTS(SELECT 1 FROM dbo.FIN_CIERRE_CORRECCION WITH(UPDLOCK,HOLDLOCK) WHERE I
 IF @id<>@ultimoActivo THROW 51404,'Solo se puede revertir el cierre activo más reciente. Corrige primero los cierres posteriores.',1;
 IF @Conciliado=1 THROW 51405,'Este cierre ya fue conciliado; no se puede revertir desde este módulo.',1;
 IF EXISTS(SELECT 1 FROM dbo.FIN_DEPOSITO_LOTE_CIERRE x WITH(UPDLOCK,HOLDLOCK) JOIN dbo.FIN_DEPOSITO_LOTE l ON l.IdLote=x.IdLote WHERE x.IdCierreTemporal=@id AND l.Anulado=0) THROW 51406,'Este cierre ya está incluido en un depósito. Anula ese depósito con su comprobante antes de corregir el cierre.',1;
+IF EXISTS(SELECT 1 FROM dbo.FIN_CIERRE_VENTA_BANCO WITH(UPDLOCK,HOLDLOCK) WHERE IdCierreTemporal=@id) THROW 51407,'Este cierre tiene una venta por transferencia vinculada a un banco; no se puede revertir sin corregir antes ese movimiento bancario.',1;
 SELECT @fechaOriginal=FechaCierre FROM dbo.FIN_CIERRE_TEMPORAL WHERE IdCierreTemporal=@id;
 SELECT @fechaCorteAnterior=MAX(c.FechaCierre) FROM dbo.FIN_CIERRE_TEMPORAL c
 WHERE c.IdCierreTemporal<@id AND NOT EXISTS(SELECT 1 FROM dbo.FIN_CIERRE_CORRECCION r WHERE r.IdCierreOriginal=c.IdCierreTemporal);
@@ -139,7 +143,7 @@ SELECT SCOPE_IDENTITY();", connection, (SqlTransaction)transaction);
                     throw;
                 }
             }
-            catch (SqlException ex) when (ex.Number is >= 51401 and <= 51406)
+            catch (SqlException ex) when (ex.Number is >= 51401 and <= 51407)
             {
                 return Conflict(new { mensaje = ex.Message });
             }

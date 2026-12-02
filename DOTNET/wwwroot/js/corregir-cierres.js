@@ -17,6 +17,7 @@
     if (close.revertido) return close.idReemplazo ? `Revertido · reemplazado por cierre #${close.idReemplazo}` : 'Revertido · falta guardar el reemplazo';
     if (close.depositado) return 'Incluido en un depósito';
     if (close.conciliado) return 'Incluido en una conciliación';
+    if (close.tieneVentaTransferencia) return 'Tiene una venta por transferencia; no se puede revertir';
     return close.puedeRevertir ? 'Más reciente · disponible para corregir' : 'Cierre anterior · corrige primero los posteriores';
   }
   function renderClosings(closes) {
@@ -63,7 +64,7 @@
     const confirmed = await FinanceDialogs.confirm({
       eyebrow: 'CONFIRMACIÓN FINAL', title: 'Revertir cierre',
       details: [{ label: 'Cierre', value: `#${close.id} · ${close.fecha}` }, { label: 'Ventas registradas', value: currency.format(close.ventas) }, { label: 'Motivo', value: reason }],
-      note: 'Esta reversión solo se puede hacer una vez. Si el cierre fue depositado o conciliado, no se permitirá.',
+      note: 'Esta reversión solo se permite una vez. Si el cierre fue depositado, conciliado o registra una venta por transferencia, no se permitirá.',
       confirmText: 'Revertir cierre', danger: true
     });
     if (!confirmed) return;

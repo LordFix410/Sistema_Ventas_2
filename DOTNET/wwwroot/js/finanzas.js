@@ -4,34 +4,119 @@
   async function api(url,options={}){const r=await fetch(url,{credentials:'same-origin',headers:{'Content-Type':'application/json',...(options.headers||{})},...options});const body=r.status===204?'':await r.text();let d=null;try{d=body?JSON.parse(body):null;}catch{}if(!r.ok){if((r.status===401||r.status===403)&&url!='/api/productos/sesion')setSignedIn(false);throw new Error(d?.mensaje||d?.detail||d?.title||`La solicitud falló (HTTP ${r.status}).`);}return d;}
   function setSignedIn(ok,name=''){$('#loginPanel').hidden=ok;$('#financeApp').hidden=!ok;$('#responsibleName').textContent=name;}
   function allocation(sales){const cents=Math.max(0,Math.round((Number(sales)||0)*100));const capital=Math.min(Math.floor((cents*61+1250)/2500)*25,cents);return{capital:capital/100,ganancia:(cents-capital)/100};}
-  let cashItems=[],pendingClosings=[];
+  let cashItems=[],pendingClosings=[],financeBanks=[];
+  function transferSales(){return Math.max(0,Number($('#bankTransferSales').value)||0);}
+  function renderTransferBanks(banks){
+    const select=$('#bankTransferBank'),current=select.value;
+    select.replaceChildren(new Option('Selecciona banco',''));
+    for(const bank of banks){const option=new Option(bank.nombre,bank.idBanco);select.add(option);}
+    if(banks.some(bank=>String(bank.idBanco)===current))select.value=current;
+    else{const gainBank=banks.find(bank=>/bam/i.test(bank.nombre));if(gainBank)select.value=String(gainBank.idBanco);}
+  }
   function selectedItems(){const selected=new Set([...document.querySelectorAll('[data-cash-outflow]:checked')].map(x=>x.value));return cashItems.filter(x=>selected.has(x.clave));}
-  function selectedCarryovers(){const selected=new Set([...document.querySelectorAll('[data-pending-closing]:checked')].map(x=>Number(x.value)));return pendingClosings.filter(x=>selected.has(x.id));}
-  function updateAllocation(){const capital=Number($('#capitalCashCount').value)||0,gain=Number($('#gainCashCount').value)||0,salesCash=Number($('#salesCashCount').value)||0,items=selectedItems(),carryovers=selectedCarryovers(),outflows=items.reduce((sum,x)=>sum+Number(x.monto||0),0),carryover=carryovers.reduce((sum,x)=>sum+Number(x.capitalNeto||0)+Number(x.gananciaNeta||0),0),counted=capital+gain+salesCash,sales=counted+outflows-250-carryover,parts=allocation(sales);$('#closingCash').value=counted.toFixed(2);$('#cashOutflows').value=outflows.toFixed(2);$('#netSalesPreview').textContent=currency.format(sales);$('#capitalPreview').textContent=currency.format(parts.capital);$('#personalPreview').textContent=currency.format(parts.ganancia);$('#capitalReserveRemaining').textContent=currency.format(150-items.filter(x=>x.fondo==='Capital').reduce((n,x)=>n+Number(x.monto||0),0));$('#gainReserveRemaining').textContent=currency.format(100-items.filter(x=>x.fondo==='Ganancia').reduce((n,x)=>n+Number(x.monto||0),0));$('#capitalReserveDetail').textContent='Monto esperado tras los ajustes marcados';$('#gainReserveDetail').textContent='Monto esperado tras los ajustes marcados';const drawer=items.filter(x=>x.origen==='Caja').reduce((n,x)=>n+Number(x.monto||0),0);$('#reserveCashNote').textContent=`Contaste ${currency.format(capital)} de Capital, ${currency.format(gain)} de Ganancia y ${currency.format(salesCash)} de ventas. Salidas ajustadas: ${currency.format(outflows)}; de Caja: ${currency.format(drawer)}. Depósitos anteriores incluidos en el conteo: ${currency.format(carryover)}; se excluyen de las ventas de hoy.`;$('#pendingClosingTotal').textContent=`Cierres pendientes incluidos en el conteo: ${currency.format(carryover)}`;document.querySelectorAll('[data-cash-outflow]').forEach(box=>{const action=box.closest('.cash-outflow-item').querySelector('.cash-outflow-action');action.textContent=box.checked?`Pendiente: sumar ${currency.format(Number(cashItems.find(x=>x.clave===box.value)?.monto||0))} al cierre y retenerlo del fondo al depositar.`:'Ya resuelta: no se suma al cierre ni se retiene otra vez del depósito.';});$('#saveClosing').disabled=sales<0;}
-  function renderCashOutflowDetails(items){const list=$('#cashOutflowDetails');list.replaceChildren();if(!items.length){const empty=document.createElement('p');empty.className='empty-state';empty.textContent='No hay salidas en efectivo pendientes de ajustar.';list.append(empty);return;}for(const item of items){const row=document.createElement('label');row.className='cash-outflow-item';const check=document.createElement('input');check.type='checkbox';check.checked=true;check.value=item.clave;check.dataset.cashOutflow='1';check.addEventListener('change',updateAllocation);const info=document.createElement('span');info.className='cash-outflow-info';const heading=document.createElement('strong');heading.textContent=`${item.concepto||'Salida'} · ${currency.format(item.monto)}`;const detail=document.createElement('small');const source=({Caja:'Caja de ventas',Capital:'efectivo reservado de Capital',Ganancia:'efectivo reservado de Ganancia'})[item.origen]||item.origen;detail.textContent=`${item.fecha} · Salió de ${source} · corresponde a ${item.fondo}`;const action=document.createElement('small');action.className='cash-outflow-action';action.textContent=item.origen==='Caja'?`Sumar al cálculo de ventas y retener ${currency.format(item.monto)} de ${item.fondo} al depositar.`:`Retener ${currency.format(item.monto)} de ${item.fondo} al depositar. Si ya lo ajustaste, desmarca esta salida.`;info.append(heading,detail,action);row.append(check,info);list.append(row);}}
-  function renderPendingClosings(items){const list=$('#pendingClosingDetails');list.replaceChildren();if(!items.length){const empty=document.createElement('p');empty.className='empty-state';empty.textContent='No hay cierres pendientes de depósito.';list.append(empty);return;}for(const item of items){const row=document.createElement('label');row.className='pending-closing-item';const check=document.createElement('input');check.type='checkbox';check.checked=true;check.value=String(item.id);check.dataset.pendingClosing='1';check.addEventListener('change',updateAllocation);const info=document.createElement('span');info.className='pending-closing-info';const heading=document.createElement('strong');heading.textContent=`Cierre #${item.id} · ${item.fecha}`;const detail=document.createElement('small');detail.textContent=`Pendiente: Capital ${currency.format(item.capitalNeto)} · Ganancia ${currency.format(item.gananciaNeta)}${item.responsable?` · ${item.responsable}`:''}`;info.append(heading,detail);row.append(check,info);list.append(row);}}
-  function renderClosings(items){const list=$('#closingAuditList');list.replaceChildren();$('#emptyClosings').hidden=items.length>0;for(const c of items){const row=document.createElement('article');row.className=`closing-audit-item${c.anulado?' closing-audit-reversed':''}`;const header=document.createElement('div');header.className='closing-audit-header';const title=document.createElement('strong');title.textContent=`Cierre · ${c.fecha}${c.anulado?' · REVERTIDO':''}`;const total=document.createElement('strong');total.className='closing-audit-total';total.textContent=currency.format(c.ventas);header.append(title,total);const split=document.createElement('div');split.className='closing-audit-split';const cap=document.createElement('span');cap.className='audit-capital';cap.textContent=`Capital ${currency.format(c.capital)}`;const gain=document.createElement('span');gain.className='audit-gain';gain.textContent=`Ganancia ${currency.format(c.ganancia)}`;split.append(cap,gain);const exits=document.createElement('small');exits.textContent=`Efectivo retenido: Capital ${currency.format(c.salidasCapital||0)} · Ganancia ${currency.format(c.salidasGanancia||0)}. Depósitos pendientes incluidos: ${currency.format(c.cierresPendientesIncluidos||0)}.`;const who=document.createElement('small');who.textContent=c.responsable||'Responsable no disponible';row.append(header,split,exits,who);if(c.anulado){const audit=document.createElement('small');audit.className='closing-audit-reversal';audit.textContent=`Motivo: ${c.motivoAnulacion||'No disponible'}${c.idCierreReemplazo?` · Reemplazado por cierre #${c.idCierreReemplazo}`:' · Pendiente de reemplazo'}`;row.append(audit);}list.append(row);}}
+  function selectedCarryovers(){return $('input[name="closingScope"]:checked')?.value==='include'?pendingClosings:[];}
+  function updatePendingClosingSummary(){
+    const total=pendingClosings.reduce((sum,x)=>sum+Number(x.capitalNeto||0)+Number(x.gananciaNeto||0),0),count=pendingClosings.length;
+    const include=$('input[name="closingScope"][value="include"]');
+    include.disabled=count===0;
+    $('#pendingClosingSummary').textContent=count?count+' '+(count===1?'cierre pendiente':'cierres pendientes')+' · '+currency.format(total):'No hay cierres pendientes · Q 0.00';
+    if(!count)$('input[name="closingScope"][value="today"]').checked=true;
+  }
+  function updateAllocation(){
+    const countValue=$('#totalCashCount').value,hasCount=countValue!=='',counted=Number(countValue)||0,items=selectedItems(),carryovers=selectedCarryovers(),transfer=transferSales();
+    const scopeChosen=Boolean($('input[name="closingScope"]:checked'));
+    const outflows=items.reduce((sum,x)=>sum+Number(x.monto||0),0);
+    const carryover=carryovers.reduce((sum,x)=>sum+Number(x.capitalNeto||0)+Number(x.gananciaNeto||0),0);
+    const ready=scopeChosen&&hasCount,sales=ready?counted+outflows-250-carryover+transfer:0,parts=allocation(sales);
+    const heldCapital=items.filter(x=>x.fondo==='Capital').reduce((sum,x)=>sum+Number(x.monto||0),0);
+    const heldGain=items.filter(x=>x.fondo==='Ganancia').reduce((sum,x)=>sum+Number(x.monto||0),0);
+    $('#closingCash').value=counted.toFixed(2);$('#cashOutflows').value=outflows.toFixed(2);
+    $('#capitalOutflowTotal').textContent=currency.format(heldCapital);$('#gainOutflowTotal').textContent=currency.format(heldGain);
+    $('#netSalesPreview').textContent=!scopeChosen?'Elige una opción':!hasCount?'Ingresa el total':currency.format(sales);
+    const netCapital=parts.capital-heldCapital,netGain=parts.ganancia-heldGain;
+    const creditedGain=Math.min(transfer,Math.max(0,netGain)),creditedCapital=transfer-creditedGain;
+    const depositCapital=netCapital-creditedCapital,depositGain=netGain-creditedGain;
+    const transferInvalid=transfer>Math.max(0,netGain)+Math.max(0,netCapital)+0.005;
+    $('#capitalPreview').textContent=ready?currency.format(depositCapital):'—';
+    $('#personalPreview').textContent=ready?currency.format(depositGain):'—';
+    const bank=financeBanks.find(x=>String(x.idBanco)===$('#bankTransferBank').value);
+    $('#bankTransferBank').required=transfer>0;
+    $('#bankTransferHint').textContent=transfer<=0?'Si no recibiste ventas por transferencia, deja Q 0.00.':!bank?'Selecciona el banco donde recibiste '+currency.format(transfer)+'.':currency.format(transfer)+' ya está en '+bank.nombre+': se aplica primero a Ganancia ('+currency.format(creditedGain)+') y luego a Capital ('+currency.format(creditedCapital)+'). '+($('#bankTransferIncluded').checked?'Ya está en la conciliación; no se sumará otra vez al saldo.':'Se sumará al saldo del banco una sola vez.');
+    $('#bankTransferHint').classList.toggle('bank-transfer-warning',transferInvalid);
+    document.querySelectorAll('[data-cash-outflow]').forEach(box=>{
+      const action=box.closest('.cash-outflow-item').querySelector('.cash-outflow-action');
+      const item=cashItems.find(x=>x.clave===box.value);
+      action.textContent=box.checked?'Incluida; se descuenta de '+(item?.fondo||'su fondo')+' al depositar.':'Resuelta; no se aplica de nuevo.';
+    });
+    $('#saveClosing').disabled=!ready||sales<0||transferInvalid||(transfer>0&&!bank);
+  }
+  function renderCashOutflowDetails(items){
+    const list=$('#cashOutflowDetails');list.replaceChildren();
+    if(!items.length){const empty=document.createElement('p');empty.className='empty-state';empty.textContent='No hay salidas en efectivo pendientes.';list.append(empty);return;}
+    for(const fund of ['Capital','Ganancia']){
+      const groupItems=items.filter(x=>x.fondo===fund);if(!groupItems.length)continue;
+      const group=document.createElement('section');group.className='outflow-fund-group outflow-'+(fund==='Capital'?'capital':'gain');
+      const title=document.createElement('h3');title.textContent=fund;
+      const rows=document.createElement('div');rows.className='outflow-fund-items';
+      for(const item of groupItems){
+        const row=document.createElement('label');row.className='cash-outflow-item';
+        const check=document.createElement('input');check.type='checkbox';check.checked=true;check.value=item.clave;check.dataset.cashOutflow='1';check.addEventListener('change',updateAllocation);
+        const info=document.createElement('span');info.className='cash-outflow-info';
+        const heading=document.createElement('strong');heading.textContent=(item.concepto||'Salida')+' · '+currency.format(item.monto);
+        const detail=document.createElement('small');
+        const source=({Caja:'Caja de ventas',Capital:'Efectivo reservado',Ganancia:'Efectivo reservado'})[item.origen]||item.origen;
+        detail.textContent=item.fecha+' · Salió de '+source;
+        const action=document.createElement('small');action.className='cash-outflow-action';
+        info.append(heading,detail,action);row.append(check,info);rows.append(row);
+      }
+      group.append(title,rows);list.append(group);
+    }
+  }  function renderClosings(items){const list=$('#closingAuditList');list.replaceChildren();$('#emptyClosings').hidden=items.length>0;for(const c of items){const row=document.createElement('article');row.className=`closing-audit-item${c.anulado?' closing-audit-reversed':''}`;const header=document.createElement('div');header.className='closing-audit-header';const title=document.createElement('strong');title.textContent=`Cierre · ${c.fecha}${c.anulado?' · REVERTIDO':''}`;const total=document.createElement('strong');total.className='closing-audit-total';total.textContent=currency.format(c.ventas);header.append(title,total);const split=document.createElement('div');split.className='closing-audit-split';const cap=document.createElement('span');cap.className='audit-capital';cap.textContent=`Capital ${currency.format(c.capital)}`;const gain=document.createElement('span');gain.className='audit-gain';gain.textContent=`Ganancia ${currency.format(c.ganancia)}`;split.append(cap,gain);const exits=document.createElement('small');exits.textContent=`Efectivo retenido: Capital ${currency.format(c.salidasCapital||0)} · Ganancia ${currency.format(c.salidasGanancia||0)}. Depósitos pendientes incluidos: ${currency.format(c.cierresPendientesIncluidos||0)}.${Number(c.ventasTransferencia||0)>0?' Transferencia recibida en '+(c.bancoTransferencia||'banco')+': '+currency.format(c.ventasTransferencia)+'.':''}`;const who=document.createElement('small');who.textContent=c.responsable||'Responsable no disponible';row.append(header,split,exits,who);if(c.anulado){const audit=document.createElement('small');audit.className='closing-audit-reversal';audit.textContent=`Motivo: ${c.motivoAnulacion||'No disponible'}${c.idCierreReemplazo?` · Reemplazado por cierre #${c.idCierreReemplazo}`:' · Pendiente de reemplazo'}`;row.append(audit);}list.append(row);}}
   async function loadClosings(){const p=new URLSearchParams({tipo:'Cierres'});if($('#auditFrom').value)p.set('desde',$('#auditFrom').value);if($('#auditTo').value)p.set('hasta',$('#auditTo').value);$('#auditMessage').textContent='Consultando cierres…';try{const d=await api(`/api/finanzas/cierres?${p}`);renderClosings(d.actividades||[]);$('#auditMessage').textContent=`Mostrando ${d.actividades?.length||0} cierres (máximo 10).`;}catch(e){$('#auditMessage').textContent=e.message;}}
-  async function loadSummary(){try{const d=await api('/api/finanzas/resumen');$('#monthLabel').textContent=new Date(`${d.mes}-01T12:00:00`).toLocaleDateString('es-GT',{month:'long',year:'numeric'});cashItems=d.salidasEfectivoDetalle||[];pendingClosings=d.cierresPendientes||[];renderCashOutflowDetails(cashItems);renderPendingClosings(pendingClosings);const correction=d.correccionPendiente;const notice=$('#correctionPendingNotice');notice.hidden=!correction;notice.textContent=correction?`Reversión pendiente: el cierre #${correction.idCierreOriginal} fue revertido. El próximo cierre guardado lo reemplazará y conservará el vínculo de auditoría.`:'';updateAllocation();await loadClosings();message($('#pageMessage'),'');}catch(e){message($('#pageMessage'),e.message);}}
-  ['#capitalCashCount','#gainCashCount','#salesCashCount'].forEach(s=>$(s).addEventListener('input',updateAllocation));$('#closingAuditForm').addEventListener('submit',e=>{e.preventDefault();loadClosings();});$('#refreshButton').addEventListener('click',loadSummary);
+  async function loadSummary(){try{const d=await api('/api/finanzas/resumen');$('#monthLabel').textContent=new Date(d.mes+'-01T12:00:00').toLocaleDateString('es-GT',{month:'long',year:'numeric'});financeBanks=d.bancos||[];renderTransferBanks(financeBanks);cashItems=(d.salidasEfectivoDetalle||[]).map(item=>({...item,fondo:item.fondo==='Ganancia'?'Ganancia':'Capital'}));pendingClosings=d.cierresPendientes||[];renderCashOutflowDetails(cashItems);updatePendingClosingSummary();const correction=d.correccionPendiente,notice=$('#correctionPendingNotice');notice.hidden=!correction;notice.textContent=correction?'Reversión pendiente: el cierre #'+correction.idCierreOriginal+' fue revertido. El próximo cierre guardado lo reemplazará y conservará el vínculo de auditoría.':'';updateAllocation();await loadClosings();message($('#pageMessage'),'');}catch(e){message($('#pageMessage'),e.message);}}
+  $('#totalCashCount').addEventListener('input',updateAllocation);$('#bankTransferSales').addEventListener('input',updateAllocation);$('#bankTransferBank').addEventListener('change',updateAllocation);$('#bankTransferIncluded').addEventListener('change',updateAllocation);document.querySelectorAll('input[name="closingScope"]').forEach(radio=>radio.addEventListener('change',updateAllocation));$('#closingAuditForm').addEventListener('submit',e=>{e.preventDefault();loadClosings();});$('#refreshButton').addEventListener('click',loadSummary);
   $('#loginForm').addEventListener('submit',async e=>{e.preventDefault();try{const d=await api('/api/productos/sesion',{method:'POST',body:JSON.stringify({clave:new FormData(e.currentTarget).get('clave'),pagina:'finanzas.html'})});setSignedIn(true,d.nombre);await loadSummary();}catch(x){message($('#loginMessage'),x.message);}});
   $('#logoutButton').addEventListener('click',async()=>{try{await api('/api/productos/sesion',{method:'DELETE'});}catch{}setSignedIn(false);});
-  $('#closingForm').addEventListener('submit',async e=>{e.preventDefault();const capitalCount=Number($('#capitalCashCount').value)||0,gainCount=Number($('#gainCashCount').value)||0,salesCount=Number($('#salesCashCount').value)||0,items=selectedItems(),carryovers=selectedCarryovers(),outflows=items.reduce((sum,x)=>sum+Number(x.monto||0),0),carryover=carryovers.reduce((sum,x)=>sum+Number(x.capitalNeto||0)+Number(x.gananciaNeto||0),0),counted=capitalCount+gainCount+salesCount,sales=counted+outflows-250-carryover,parts=allocation(sales);if(sales<0){message($('#pageMessage'),'El efectivo contado y los ajustes no cubren Q250 más los cierres pendientes marcados. Revisa las selecciones y los tres conteos.');return;}const heldCapital=items.filter(x=>x.fondo==='Capital').reduce((n,x)=>n+Number(x.monto||0),0),heldGain=items.filter(x=>x.fondo==='Ganancia').reduce((n,x)=>n+Number(x.monto||0),0);const confirmed = await FinanceDialogs.confirm({
-  eyebrow: "REVISA ANTES DE GUARDAR",
-  title: "Confirmar cierre",
-  details: [
-    { label: "Capital contado", value: currency.format(capitalCount) },
-    { label: "Ganancia contada", value: currency.format(gainCount) },
-    { label: "Efectivo de ventas", value: currency.format(salesCount) },
-    { label: "Salidas para ajuste", value: currency.format(outflows) },
-    { label: "Depósitos pendientes incluidos", value: currency.format(carryover) + " · se excluyen de las ventas de hoy" },
-    { label: "Ventas reconstruidas", value: currency.format(sales) },
-    { label: "Capital asignado", value: currency.format(parts.capital) + " · se retendrá " + currency.format(heldCapital) },
-    { label: "Ganancia asignada", value: currency.format(parts.ganancia) + " · se retendrá " + currency.format(heldGain) }
-  ],
-  note: "Las salidas desmarcadas se consideran resueltas: no se suman al cierre ni se retienen otra vez del depósito.",
-  confirmText: "Guardar cierre"
-});
-if (!confirmed) return;$('#saveClosing').disabled=true;try{const r=await api('/api/finanzas/cierres',{method:'POST',body:JSON.stringify({efectivoInicial:250,efectivoContado:counted,salidasEfectivoEsperadas:outflows,salidasVisibles:cashItems.map(x=>x.clave),salidasAjustar:items.map(x=>x.clave),cierresDepositoVisibles:pendingClosings.map(x=>x.id),cierresDepositoIncluidos:carryovers.map(x=>x.id),capitalContado:capitalCount,gananciaContada:gainCount,efectivoVentasContado:salesCount})});message($('#pageMessage'),`Cierre guardado · Ventas ${currency.format(r.ventas)} · Capital ${currency.format(r.capital)} · Ganancia ${currency.format(r.personal)}${r.reemplazaCierre?` · reemplaza el cierre #${r.reemplazaCierre}`:''}.`,true);['#capitalCashCount','#gainCashCount','#salesCashCount'].forEach(s=>$(s).value='');await loadSummary();}catch(x){message($('#pageMessage'),x.message);}finally{$('#saveClosing').disabled=false;}});
+  $('#closingForm').addEventListener('submit',async e=>{
+    e.preventDefault();
+    const counted=Number($('#totalCashCount').value)||0,scope=$('input[name="closingScope"]:checked')?.value,transfer=transferSales(),bank=financeBanks.find(x=>String(x.idBanco)===$('#bankTransferBank').value);
+    const items=selectedItems(),carryovers=selectedCarryovers(),outflows=items.reduce((sum,x)=>sum+Number(x.monto||0),0);
+    const carryover=carryovers.reduce((sum,x)=>sum+Number(x.capitalNeto||0)+Number(x.gananciaNeto||0),0);
+    const sales=counted+outflows-250-carryover+transfer,parts=allocation(sales);
+    const heldCapital=items.filter(x=>x.fondo==='Capital').reduce((sum,x)=>sum+Number(x.monto||0),0);
+    const heldGain=items.filter(x=>x.fondo==='Ganancia').reduce((sum,x)=>sum+Number(x.monto||0),0);
+    if(!scope){message($('#pageMessage'),'Indica si el conteo incluye cierres anteriores.');return;}
+    const netCapital=parts.capital-heldCapital,netGain=parts.ganancia-heldGain,transferGain=Math.min(transfer,Math.max(0,netGain)),transferCapital=transfer-transferGain;
+    if(sales<0){message($('#pageMessage'),'El conteo no cubre el fondo fijo ni los cierres anteriores incluidos. Revisa el efectivo y la opción elegida.');return;}
+    if(transfer>0&&!bank){message($('#pageMessage'),'Selecciona el banco donde recibiste las ventas por transferencia.');return;}
+    if(transferCapital>Math.max(0,netCapital)+0.005){message($('#pageMessage'),'La transferencia supera lo que queda por depositar de Ganancia y Capital. Revisa el monto.');return;}
+    const scopeLabel=scope==='include'?pendingClosings.length+' '+(pendingClosings.length===1?'cierre anterior':'cierres anteriores')+' · '+currency.format(carryover):'Solo efectivo de hoy · sin cierres pendientes';
+    const confirmed=await FinanceDialogs.confirm({
+      eyebrow:'REVISA ANTES DE GUARDAR',
+      title:'Confirmar cierre',
+      details:[
+        {label:'Efectivo contado en total',value:currency.format(counted)},
+        {label:'Conteo',value:scopeLabel},
+        {label:'Salidas de Capital',value:currency.format(heldCapital)},
+        {label:'Salidas de Ganancia',value:currency.format(heldGain)},
+        ...(transfer>0?[{label:'Venta ya recibida en '+bank.nombre,value:currency.format(transfer)}]:[]),
+        {label:'Venta del día',value:currency.format(sales)},
+        {label:'Capital pendiente de depositar',value:currency.format(netCapital-transferCapital)},
+        {label:'Ganancia pendiente de depositar',value:currency.format(netGain-transferGain)}
+      ],
+      note:'En caja quedan: Capital Q 150.00 · Ganancia Q 100.00.'+(transfer>0?( $('#bankTransferIncluded').checked?' La transferencia ya aparece en la conciliación; no moverá el saldo del banco.':' La transferencia se sumará al saldo del banco una sola vez.') :''),
+      confirmText:'Guardar cierre'
+    });
+    if(!confirmed)return;
+    $('#saveClosing').disabled=true;
+    const capitalCount=Math.min(counted,150),gainCount=Math.min(Math.max(counted-capitalCount,0),100),salesCount=Math.max(counted-capitalCount-gainCount,0);
+    try{
+      const r=await api('/api/finanzas/cierres',{method:'POST',body:JSON.stringify({efectivoInicial:250,efectivoContado:counted,salidasEfectivoEsperadas:outflows,salidasVisibles:cashItems.map(x=>x.clave),salidasAjustar:items.map(x=>x.clave),cierresDepositoVisibles:pendingClosings.map(x=>x.id),cierresDepositoIncluidos:carryovers.map(x=>x.id),capitalContado:capitalCount,gananciaContada:gainCount,efectivoVentasContado:salesCount,ventasTransferencia:transfer,idBancoTransferencia:transfer>0?bank.idBanco:null,transferenciaIncluidaConciliacion:transfer>0&&$('#bankTransferIncluded').checked})});
+      const successMessage='Cierre guardado · Ventas '+currency.format(r.ventas)+(transfer>0?' · Transferencia en '+bank.nombre+' '+currency.format(transfer):'')+' · Capital '+currency.format(r.capital)+' · Ganancia '+currency.format(r.personal)+(r.reemplazaCierre?' · reemplaza el cierre #'+r.reemplazaCierre:'')+'.';
+      $('#totalCashCount').value='';$('#bankTransferSales').value='';$('#bankTransferIncluded').checked=false;document.querySelectorAll('input[name="closingScope"]').forEach(radio=>radio.checked=false);
+      await loadSummary();
+      message($('#pageMessage'),successMessage,true);
+    }catch(x){message($('#pageMessage'),x.message);}finally{$('#saveClosing').disabled=false;}
+  });
   (async()=>{try{const s=await api('/api/productos/sesion');if(s.autenticado){setSignedIn(true,s.nombre);await loadSummary();}else setSignedIn(false);}catch(e){setSignedIn(false);message($('#loginMessage'),e.message);}})();
 })();

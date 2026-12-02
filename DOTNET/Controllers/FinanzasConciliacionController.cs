@@ -30,6 +30,7 @@ WITH BankFunds AS (
  SELECT b.IdBanco,b.Nombre,'Capital' Fondo,CAST(
    COALESCE((SELECT TOP(1) d.SaldoReal FROM dbo.FIN_CONCILIACION_DETALLE d WHERE d.IdConciliacion=@corteId AND d.IdBanco=b.IdBanco AND d.Fondo='Capital'),b.SaldoCapitalInicial)
    +ISNULL((SELECT SUM(x.CapitalDepositado) FROM dbo.FIN_DEPOSITO_LOTE_CIERRE x JOIN dbo.FIN_DEPOSITO_LOTE l ON l.IdLote=x.IdLote WHERE l.IdBanco=b.IdBanco AND l.Anulado=0 AND (@corte IS NULL OR l.FechaRegistro>@corte)),0)
+   +ISNULL((SELECT SUM(r.CapitalAcreditado) FROM dbo.FIN_CIERRE_VENTA_BANCO r WHERE r.IdBanco=b.IdBanco AND r.AfectaSaldo=1 AND (@corte IS NULL OR r.FechaRegistro>@corte)),0)
    -ISNULL((SELECT SUM(Monto) FROM dbo.FIN_TRANSFERENCIA_BANCARIA WHERE IdBancoOrigen=b.IdBanco AND Fondo='Capital' AND AfectaSaldo=1 AND (@corte IS NULL OR FechaRegistro>@corte)),0)
    +ISNULL((SELECT SUM(Monto) FROM dbo.FIN_TRANSFERENCIA_BANCARIA WHERE IdBancoDestino=b.IdBanco AND Fondo='Capital' AND AfectaSaldo=1 AND (@corte IS NULL OR FechaRegistro>@corte)),0)
    -ISNULL((SELECT SUM(Monto) FROM dbo.FIN_MOVIMIENTO WHERE IdBanco=b.IdBanco AND Anulado=0 AND CuentaOrigen IN ('Capital','Caja') AND (@corte IS NULL OR FechaRegistro>@corte)),0)
@@ -39,6 +40,7 @@ WITH BankFunds AS (
  SELECT b.IdBanco,b.Nombre,'Ganancia',CAST(
    COALESCE((SELECT TOP(1) d.SaldoReal FROM dbo.FIN_CONCILIACION_DETALLE d WHERE d.IdConciliacion=@corteId AND d.IdBanco=b.IdBanco AND d.Fondo='Ganancia'),b.SaldoGananciaInicial)
    +ISNULL((SELECT SUM(x.GananciaDepositada) FROM dbo.FIN_DEPOSITO_LOTE_CIERRE x JOIN dbo.FIN_DEPOSITO_LOTE l ON l.IdLote=x.IdLote WHERE l.IdBanco=b.IdBanco AND l.Anulado=0 AND (@corte IS NULL OR l.FechaRegistro>@corte)),0)
+   +ISNULL((SELECT SUM(r.GananciaAcreditada) FROM dbo.FIN_CIERRE_VENTA_BANCO r WHERE r.IdBanco=b.IdBanco AND r.AfectaSaldo=1 AND (@corte IS NULL OR r.FechaRegistro>@corte)),0)
    -ISNULL((SELECT SUM(Monto) FROM dbo.FIN_TRANSFERENCIA_BANCARIA WHERE IdBancoOrigen=b.IdBanco AND Fondo IN ('Ganancia','Personal') AND AfectaSaldo=1 AND (@corte IS NULL OR FechaRegistro>@corte)),0)
    +ISNULL((SELECT SUM(Monto) FROM dbo.FIN_TRANSFERENCIA_BANCARIA WHERE IdBancoDestino=b.IdBanco AND Fondo IN ('Ganancia','Personal') AND AfectaSaldo=1 AND (@corte IS NULL OR FechaRegistro>@corte)),0)
    -ISNULL((SELECT SUM(Monto) FROM dbo.FIN_MOVIMIENTO WHERE IdBanco=b.IdBanco AND Anulado=0 AND CuentaOrigen='Personal' AND (@corte IS NULL OR FechaRegistro>@corte)),0)
@@ -91,9 +93,10 @@ GROUP BY c.IdConciliacion,c.Fecha,c.Motivo,c.FechaRegistro,u.NombreCompleto ORDE
                 }
                 var unlinkedClosings = new List<object>();
                 await using (var command = new SqlCommand(@"SELECT TOP(100) c.IdCierreTemporal,c.FechaCierre,c.Ventas,
- c.CapitalAsignado-c.SalidasCapitalCaja CapitalNeto,
- c.PersonalAsignado-c.SalidasGananciaCaja GananciaNeta,c.Conciliado
+ c.CapitalAsignado-c.SalidasCapitalCaja-ISNULL(v.CapitalAcreditado,0) CapitalNeto,
+ c.PersonalAsignado-c.SalidasGananciaCaja-ISNULL(v.GananciaAcreditada,0) GananciaNeta,c.Conciliado
 FROM dbo.FIN_CIERRE_TEMPORAL c
+OUTER APPLY(SELECT SUM(r.CapitalAcreditado) CapitalAcreditado,SUM(r.GananciaAcreditada) GananciaAcreditada FROM dbo.FIN_CIERRE_VENTA_BANCO r WHERE r.IdCierreTemporal=c.IdCierreTemporal) v
 WHERE NOT EXISTS(SELECT 1 FROM dbo.FIN_CIERRE_CORRECCION r WHERE r.IdCierreOriginal=c.IdCierreTemporal)
  AND NOT EXISTS(SELECT 1 FROM dbo.FIN_DEPOSITO_LOTE_CIERRE x JOIN dbo.FIN_DEPOSITO_LOTE l ON l.IdLote=x.IdLote WHERE x.IdCierreTemporal=c.IdCierreTemporal AND l.Anulado=0)
 ORDER BY c.FechaCierre DESC,c.IdCierreTemporal DESC;", connection))

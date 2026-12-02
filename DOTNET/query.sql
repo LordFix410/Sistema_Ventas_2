@@ -47,12 +47,13 @@ CREATE TABLE FIN_CIERRE_TEMPORAL(
     SalidasCaja decimal(12,2) null,
     SalidasCapitalCaja decimal(12,2) NOT NULL CONSTRAINT DF_FIN_CIERRE_TEMPORAL_SalidasCapitalCaja DEFAULT(0),
     SalidasGananciaCaja decimal(12,2) NOT NULL CONSTRAINT DF_FIN_CIERRE_TEMPORAL_SalidasGananciaCaja DEFAULT(0),
+    VentasTransferencia decimal(12,2) NOT NULL CONSTRAINT DF_FIN_CIERRE_TEMPORAL_VentasTransferencia DEFAULT(0),
     MontoCierresPendientes decimal(12,2) NOT NULL CONSTRAINT DF_FIN_CIERRE_TEMPORAL_MontoCierresPendientes DEFAULT(0),
     Conciliado bit NOT NULL CONSTRAINT DF_FIN_CIERRE_TEMPORAL_Conciliado DEFAULT(0),
     IdUsuario int null references USUARIO(IdUsuario),
     FechaRegistro datetime2(0) not null constraint DF_FIN_CIERRE_TEMPORAL_FechaRegistro default(sysdatetime()),
     constraint CK_FIN_CIERRE_TEMPORAL_Montos check(Ventas >= 0 AND CapitalAsignado >= 0 AND PersonalAsignado >= 0 AND CapitalAsignado + PersonalAsignado = Ventas),
-    constraint CK_FIN_CIERRE_TEMPORAL_Caja check((EfectivoInicial is null AND EfectivoContado is null AND SalidasCaja is null) OR (EfectivoInicial is not null AND EfectivoContado is not null AND SalidasCaja is not null AND EfectivoInicial >= 0 AND EfectivoContado >= 0 AND SalidasCaja >= 0 AND MontoCierresPendientes>=0 AND Ventas = EfectivoContado + SalidasCaja - MontoCierresPendientes - EfectivoInicial))
+    constraint CK_FIN_CIERRE_TEMPORAL_Caja check((EfectivoInicial is null AND EfectivoContado is null AND SalidasCaja is null) OR (EfectivoInicial is not null AND EfectivoContado is not null AND SalidasCaja is not null AND EfectivoInicial >= 0 AND EfectivoContado >= 0 AND SalidasCaja >= 0 AND VentasTransferencia>=0 AND MontoCierresPendientes>=0 AND Ventas = EfectivoContado + SalidasCaja - MontoCierresPendientes - EfectivoInicial + VentasTransferencia))
 )
 END
 GO
@@ -142,6 +143,24 @@ IF COL_LENGTH(N'dbo.FIN_BANCO_TEMPORAL', N'SaldoCapitalInicial') IS NULL
     ALTER TABLE dbo.FIN_BANCO_TEMPORAL ADD SaldoCapitalInicial decimal(12,2) NOT NULL CONSTRAINT DF_FIN_BANCO_TEMPORAL_SaldoCapitalInicial DEFAULT(0) WITH VALUES;
 IF COL_LENGTH(N'dbo.FIN_BANCO_TEMPORAL', N'SaldoGananciaInicial') IS NULL
     ALTER TABLE dbo.FIN_BANCO_TEMPORAL ADD SaldoGananciaInicial decimal(12,2) NOT NULL CONSTRAINT DF_FIN_BANCO_TEMPORAL_SaldoGananciaInicial DEFAULT(0) WITH VALUES;
+
+IF OBJECT_ID(N'dbo.FIN_CIERRE_VENTA_BANCO', N'U') IS NULL
+BEGIN
+    CREATE TABLE dbo.FIN_CIERRE_VENTA_BANCO(
+        IdRegistro int IDENTITY(1,1) NOT NULL CONSTRAINT PK_FIN_CIERRE_VENTA_BANCO PRIMARY KEY,
+        IdCierreTemporal int NOT NULL CONSTRAINT FK_FIN_CIERRE_VENTA_BANCO_Cierre REFERENCES dbo.FIN_CIERRE_TEMPORAL(IdCierreTemporal),
+        IdBanco int NOT NULL CONSTRAINT FK_FIN_CIERRE_VENTA_BANCO_Banco REFERENCES dbo.FIN_BANCO_TEMPORAL(IdBanco),
+        Monto decimal(12,2) NOT NULL,
+        CapitalAcreditado decimal(12,2) NOT NULL,
+        GananciaAcreditada decimal(12,2) NOT NULL,
+        AfectaSaldo bit NOT NULL CONSTRAINT DF_FIN_CIERRE_VENTA_BANCO_AfectaSaldo DEFAULT(1),
+        IdUsuario int NULL CONSTRAINT FK_FIN_CIERRE_VENTA_BANCO_Usuario REFERENCES dbo.USUARIO(IdUsuario),
+        FechaRegistro datetime2(0) NOT NULL CONSTRAINT DF_FIN_CIERRE_VENTA_BANCO_FechaRegistro DEFAULT(SYSDATETIME()),
+        CONSTRAINT UQ_FIN_CIERRE_VENTA_BANCO_Cierre UNIQUE(IdCierreTemporal),
+        CONSTRAINT CK_FIN_CIERRE_VENTA_BANCO_Montos CHECK(Monto>0 AND CapitalAcreditado>=0 AND GananciaAcreditada>=0 AND CapitalAcreditado+GananciaAcreditada=Monto)
+    );
+    CREATE INDEX IX_FIN_CIERRE_VENTA_BANCO_BancoFecha ON dbo.FIN_CIERRE_VENTA_BANCO(IdBanco,FechaRegistro,AfectaSaldo);
+END;
 
 IF OBJECT_ID(N'dbo.FIN_DEPOSITO_LOTE', N'U') IS NULL
 BEGIN
@@ -354,17 +373,24 @@ IF OBJECT_ID(N'dbo.PAGINA_WEB',N'U') IS NOT NULL
 -- Ajustes auditables de cierres y trazabilidad de selecciones del cierre.
 IF COL_LENGTH(N'dbo.FIN_CIERRE_TEMPORAL',N'MontoCierresPendientes') IS NULL
     ALTER TABLE dbo.FIN_CIERRE_TEMPORAL ADD MontoCierresPendientes decimal(12,2) NULL;
+IF COL_LENGTH(N'dbo.FIN_CIERRE_TEMPORAL',N'VentasTransferencia') IS NULL
+    EXEC(N'ALTER TABLE dbo.FIN_CIERRE_TEMPORAL ADD VentasTransferencia decimal(12,2) NULL;');
 UPDATE dbo.FIN_CIERRE_TEMPORAL SET MontoCierresPendientes=0 WHERE MontoCierresPendientes IS NULL;
+EXEC(N'UPDATE dbo.FIN_CIERRE_TEMPORAL SET VentasTransferencia=0 WHERE VentasTransferencia IS NULL;');
 IF EXISTS(SELECT 1 FROM sys.columns WHERE object_id=OBJECT_ID(N'dbo.FIN_CIERRE_TEMPORAL') AND name=N'MontoCierresPendientes' AND is_nullable=1)
     ALTER TABLE dbo.FIN_CIERRE_TEMPORAL ALTER COLUMN MontoCierresPendientes decimal(12,2) NOT NULL;
+IF EXISTS(SELECT 1 FROM sys.columns WHERE object_id=OBJECT_ID(N'dbo.FIN_CIERRE_TEMPORAL') AND name=N'VentasTransferencia' AND is_nullable=1)
+    EXEC(N'ALTER TABLE dbo.FIN_CIERRE_TEMPORAL ALTER COLUMN VentasTransferencia decimal(12,2) NOT NULL;');
 IF NOT EXISTS(SELECT 1 FROM sys.default_constraints d JOIN sys.columns c ON c.object_id=d.parent_object_id AND c.column_id=d.parent_column_id WHERE d.parent_object_id=OBJECT_ID(N'dbo.FIN_CIERRE_TEMPORAL') AND c.name=N'MontoCierresPendientes')
     ALTER TABLE dbo.FIN_CIERRE_TEMPORAL ADD CONSTRAINT DF_FIN_CIERRE_TEMPORAL_MontoCierresPendientes DEFAULT(0) FOR MontoCierresPendientes;
+IF NOT EXISTS(SELECT 1 FROM sys.default_constraints d JOIN sys.columns c ON c.object_id=d.parent_object_id AND c.column_id=d.parent_column_id WHERE d.parent_object_id=OBJECT_ID(N'dbo.FIN_CIERRE_TEMPORAL') AND c.name=N'VentasTransferencia')
+    EXEC(N'ALTER TABLE dbo.FIN_CIERRE_TEMPORAL ADD CONSTRAINT DF_FIN_CIERRE_TEMPORAL_VentasTransferencia DEFAULT(0) FOR VentasTransferencia;');
 IF EXISTS(SELECT 1 FROM sys.check_constraints WHERE parent_object_id=OBJECT_ID(N'dbo.FIN_CIERRE_TEMPORAL') AND name=N'CK_FIN_CIERRE_TEMPORAL_Caja')
     ALTER TABLE dbo.FIN_CIERRE_TEMPORAL DROP CONSTRAINT CK_FIN_CIERRE_TEMPORAL_Caja;
 ALTER TABLE dbo.FIN_CIERRE_TEMPORAL ADD CONSTRAINT CK_FIN_CIERRE_TEMPORAL_Caja CHECK(
     (EfectivoInicial IS NULL AND EfectivoContado IS NULL AND SalidasCaja IS NULL)
-    OR (EfectivoInicial IS NOT NULL AND EfectivoContado IS NOT NULL AND SalidasCaja IS NOT NULL AND EfectivoInicial>=0 AND EfectivoContado>=0 AND SalidasCaja>=0 AND MontoCierresPendientes>=0
-        AND Ventas=EfectivoContado+SalidasCaja-MontoCierresPendientes-EfectivoInicial));
+    OR (EfectivoInicial IS NOT NULL AND EfectivoContado IS NOT NULL AND SalidasCaja IS NOT NULL AND EfectivoInicial>=0 AND EfectivoContado>=0 AND SalidasCaja>=0 AND VentasTransferencia>=0 AND MontoCierresPendientes>=0
+        AND Ventas=EfectivoContado+SalidasCaja-MontoCierresPendientes-EfectivoInicial+VentasTransferencia));
 IF OBJECT_ID(N'dbo.FIN_CIERRE_CORRECCION',N'U') IS NULL
 BEGIN
     CREATE TABLE dbo.FIN_CIERRE_CORRECCION(
