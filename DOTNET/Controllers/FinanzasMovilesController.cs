@@ -351,15 +351,15 @@ ORDER BY c.FechaCierre,c.IdCierreTemporal;", connection, transaction))
                             await transaction.RollbackAsync();
                             return Conflict(new { mensaje = "La lista de depósitos pendientes cambió. Actualiza el cierre y revisa cuáles están dentro del efectivo contado." });
                         }
-                        foreach (var id in selectedClosings)
+                        foreach (var closingId in selectedClosings)
                         {
-                            var item = closings[id];
+                            var item = closings[closingId];
                             if (item.Capital < 0 || item.Ganancia < 0)
                             {
                                 await transaction.RollbackAsync();
-                                return Conflict(new { mensaje = $"El cierre #{id} tiene un fondo pendiente negativo. Revisa ese cierre antes de incluirlo." });
+                                return Conflict(new { mensaje = $"El cierre #{closingId} tiene un fondo pendiente negativo. Revisa ese cierre antes de incluirlo." });
                             }
-                            carryoverFunds[id] = item;
+                            carryoverFunds[closingId] = item;
                             cashCarryover += item.Capital + item.Ganancia;
                         }
                     }

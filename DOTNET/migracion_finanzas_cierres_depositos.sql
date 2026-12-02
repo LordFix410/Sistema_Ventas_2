@@ -31,7 +31,7 @@ BEGIN TRY
     IF COL_LENGTH(N'dbo.FIN_CIERRE_TEMPORAL', N'Conciliado') IS NULL
         ALTER TABLE dbo.FIN_CIERRE_TEMPORAL ADD Conciliado bit NULL;
     IF COL_LENGTH(N'dbo.FIN_CIERRE_TEMPORAL', N'MontoCierresPendientes') IS NULL
-        ALTER TABLE dbo.FIN_CIERRE_TEMPORAL ADD MontoCierresPendientes decimal(12,2) NULL;
+        EXEC(N'ALTER TABLE dbo.FIN_CIERRE_TEMPORAL ADD MontoCierresPendientes decimal(12,2) NULL;');
 
     IF EXISTS(SELECT 1 FROM dbo.FIN_CIERRE_TEMPORAL WHERE ISNULL(SalidasCaja,0)>0 AND (SalidasCapitalCaja IS NULL OR SalidasGananciaCaja IS NULL))
     BEGIN
@@ -39,7 +39,9 @@ BEGIN TRY
     END;
     UPDATE dbo.FIN_CIERRE_TEMPORAL SET SalidasCapitalCaja=0 WHERE SalidasCapitalCaja IS NULL;
     UPDATE dbo.FIN_CIERRE_TEMPORAL SET SalidasGananciaCaja=0 WHERE SalidasGananciaCaja IS NULL;
-    UPDATE dbo.FIN_CIERRE_TEMPORAL SET MontoCierresPendientes=0 WHERE MontoCierresPendientes IS NULL;
+    -- La columna puede haberse creado unas líneas arriba. Ejecutar dinámicamente
+    -- evita que SQL Server compile esta referencia contra el esquema anterior.
+    EXEC(N'UPDATE dbo.FIN_CIERRE_TEMPORAL SET MontoCierresPendientes=0 WHERE MontoCierresPendientes IS NULL;');
     UPDATE c
        SET Conciliado=CASE WHEN EXISTS
        (SELECT 1 FROM dbo.FIN_CONCILIACION f WHERE f.FechaRegistro>=c.FechaRegistro) THEN 1 ELSE 0 END
@@ -52,7 +54,7 @@ BEGIN TRY
     IF EXISTS(SELECT 1 FROM sys.columns WHERE object_id=OBJECT_ID(N'dbo.FIN_CIERRE_TEMPORAL') AND name=N'Conciliado' AND is_nullable=1)
         ALTER TABLE dbo.FIN_CIERRE_TEMPORAL ALTER COLUMN Conciliado bit NOT NULL;
     IF EXISTS(SELECT 1 FROM sys.columns WHERE object_id=OBJECT_ID(N'dbo.FIN_CIERRE_TEMPORAL') AND name=N'MontoCierresPendientes' AND is_nullable=1)
-        ALTER TABLE dbo.FIN_CIERRE_TEMPORAL ALTER COLUMN MontoCierresPendientes decimal(12,2) NOT NULL;
+        EXEC(N'ALTER TABLE dbo.FIN_CIERRE_TEMPORAL ALTER COLUMN MontoCierresPendientes decimal(12,2) NOT NULL;');
 
     IF NOT EXISTS(SELECT 1 FROM sys.default_constraints d JOIN sys.columns c ON c.object_id=d.parent_object_id AND c.column_id=d.parent_column_id WHERE d.parent_object_id=OBJECT_ID(N'dbo.FIN_CIERRE_TEMPORAL') AND c.name=N'SalidasCapitalCaja')
         ALTER TABLE dbo.FIN_CIERRE_TEMPORAL ADD CONSTRAINT DF_FIN_CIERRE_TEMPORAL_SalidasCapitalCaja DEFAULT(0) FOR SalidasCapitalCaja;
@@ -61,15 +63,15 @@ BEGIN TRY
     IF NOT EXISTS(SELECT 1 FROM sys.default_constraints d JOIN sys.columns c ON c.object_id=d.parent_object_id AND c.column_id=d.parent_column_id WHERE d.parent_object_id=OBJECT_ID(N'dbo.FIN_CIERRE_TEMPORAL') AND c.name=N'Conciliado')
         ALTER TABLE dbo.FIN_CIERRE_TEMPORAL ADD CONSTRAINT DF_FIN_CIERRE_TEMPORAL_Conciliado DEFAULT(0) FOR Conciliado;
     IF NOT EXISTS(SELECT 1 FROM sys.default_constraints d JOIN sys.columns c ON c.object_id=d.parent_object_id AND c.column_id=d.parent_column_id WHERE d.parent_object_id=OBJECT_ID(N'dbo.FIN_CIERRE_TEMPORAL') AND c.name=N'MontoCierresPendientes')
-        ALTER TABLE dbo.FIN_CIERRE_TEMPORAL ADD CONSTRAINT DF_FIN_CIERRE_TEMPORAL_MontoCierresPendientes DEFAULT(0) FOR MontoCierresPendientes;
+        EXEC(N'ALTER TABLE dbo.FIN_CIERRE_TEMPORAL ADD CONSTRAINT DF_FIN_CIERRE_TEMPORAL_MontoCierresPendientes DEFAULT(0) FOR MontoCierresPendientes;');
 
     IF EXISTS(SELECT 1 FROM sys.check_constraints WHERE parent_object_id=OBJECT_ID(N'dbo.FIN_CIERRE_TEMPORAL') AND name=N'CK_FIN_CIERRE_TEMPORAL_Caja')
         ALTER TABLE dbo.FIN_CIERRE_TEMPORAL DROP CONSTRAINT CK_FIN_CIERRE_TEMPORAL_Caja;
-    ALTER TABLE dbo.FIN_CIERRE_TEMPORAL ADD CONSTRAINT CK_FIN_CIERRE_TEMPORAL_Caja CHECK(
+    EXEC(N'ALTER TABLE dbo.FIN_CIERRE_TEMPORAL ADD CONSTRAINT CK_FIN_CIERRE_TEMPORAL_Caja CHECK(
        (EfectivoInicial IS NULL AND EfectivoContado IS NULL AND SalidasCaja IS NULL)
        OR (EfectivoInicial IS NOT NULL AND EfectivoContado IS NOT NULL AND SalidasCaja IS NOT NULL
            AND EfectivoInicial>=0 AND EfectivoContado>=0 AND SalidasCaja>=0 AND MontoCierresPendientes>=0
-           AND Ventas=EfectivoContado+SalidasCaja-MontoCierresPendientes-EfectivoInicial));
+           AND Ventas=EfectivoContado+SalidasCaja-MontoCierresPendientes-EfectivoInicial));');
 
     IF COL_LENGTH(N'dbo.FIN_DEPOSITO_LOTE_CIERRE', N'CapitalDepositado') IS NULL
     BEGIN
