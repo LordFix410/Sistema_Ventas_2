@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><meta name="theme-color" content="#0d2f47">
   <title>Cierres · Librería Digital</title><link rel="icon" href="/favicon.ico?v=1" type="image/x-icon"><link rel="apple-touch-icon" href="/favicon.png?v=1">
-  <link rel="stylesheet" href="css/app.css?v=18"><link rel="stylesheet" href="css/finanzas.css?v=14"><link rel="stylesheet" href="css/finance-dialogs.css?v=1"><script src="/js/pwa.js?v=1" defer></script><script src="js/finance-dialogs.js?v=1" defer></script><script src="js/finanzas.js?v=17" defer></script>
+  <link rel="stylesheet" href="css/app.css?v=18"><link rel="stylesheet" href="css/finanzas.css?v=14"><link rel="stylesheet" href="css/finance-dialogs.css?v=1"><script src="/js/pwa.js?v=1" defer></script><script src="js/finance-dialogs.js?v=1" defer></script><script src="js/fondos.js?v=1" defer></script><script src="js/finanzas.js?v=19" defer></script>
 </head>
 <body class="finance-page">
   <nav class="site-nav"><a class="brand" href="index.html">Librería Digital</a><div class="nav-links"><a href="index.html">Inicio</a><a href="dashboard.html">Dashboard</a><a class="active" href="finanzas.html">Cierres</a><a href="depositos.html">Depósitos</a><a href="salidas.html">Salidas</a><a href="conciliacion.html">Conciliación</a><a href="corregir-cierres.html">Corregir cierres</a></div></nav>
@@ -22,21 +22,29 @@
               </label>
               <label class="closing-scope-option closing-scope-today">
                 <input type="radio" name="closingScope" value="today" required>
-                <span><strong>Venta del día</strong><small>Sin cierres pendientes</small></span>
+                <span><strong>Venta del día</strong><small>Solo efectivo de hoy y fondo fijo</small></span>
               </label>
             </div>
           </section>
           <div class="closing-cash-counts form-span">
             <label class="total-cash-count-label">¿Cuánto efectivo contaste en total?<input id="totalCashCount" type="number" min="0" step="0.01" inputmode="decimal" placeholder="0.00" required></label>
-            <p class="total-cash-count-hint">Cuenta el efectivo de la opción elegida, incluidos Capital y Ganancia.</p>
+            <p class="total-cash-count-hint">Cuenta todo el efectivo, incluidos los Q250 fijos. Si apartaste los cierres anteriores, elige Venta del día.</p>
           </div>
           <section class="bank-transfer-sales form-span"><div><h2>Ventas recibidas por transferencia</h2><p>No las sumes al efectivo contado. Se agregan a las ventas y se descuentan de lo pendiente en el banco.</p></div><div class="bank-transfer-sales-fields"><label>Monto recibido<input id="bankTransferSales" type="number" min="0" max="9999999999.99" step="0.01" inputmode="decimal" placeholder="0.00"></label><label>Banco receptor<select id="bankTransferBank"><option value="">Selecciona banco</option></select></label><label class="bank-transfer-reconciled"><input id="bankTransferIncluded" type="checkbox"><span>Ya está incluido en la conciliación del banco</span></label></div><small id="bankTransferHint" class="bank-transfer-hint">Si no recibiste ventas por transferencia, deja Q 0.00.</small></section>
-          <section class="cash-outflow-section form-span"><h2>Salidas pendientes</h2><p class="muted">Desmarca solo las salidas que ya resolviste.</p><div class="cash-outflow-totals"><article class="outflow-total-capital"><span>Salidas de Capital</span><strong id="capitalOutflowTotal">Q 0.00</strong></article><article class="outflow-total-gain"><span>Salidas de Ganancia</span><strong id="gainOutflowTotal">Q 0.00</strong></article></div><div id="cashOutflowDetails" class="cash-outflow-details" aria-live="polite"></div></section>
+          <section class="cash-outflow-section form-span"><h2>Salidas pendientes</h2><p class="muted">Se incluyen automáticamente las salidas en efectivo. Desmarca solo las que ya resolviste.</p><div class="cash-outflow-totals"><article class="outflow-total-capital"><span>Salidas de Capital</span><strong id="capitalOutflowTotal">Q 0.00</strong></article><article class="outflow-total-gain"><span>Salidas de Ganancia</span><strong id="gainOutflowTotal">Q 0.00</strong></article></div><div id="cashOutflowDetails" class="cash-outflow-details" aria-live="polite"></div></section>
           <section class="fixed-reserve-summary form-span"><h2>Fondo fijo que queda en caja</h2><div class="fixed-reserve-grid"><article class="fixed-capital"><span>Capital</span><strong>Q 150.00</strong></article><article class="fixed-gain"><span>Ganancia</span><strong>Q 100.00</strong></article></div></section>
           <input id="openingCash" name="efectivoInicial" type="hidden" value="250.00">
           <input id="closingCash" name="efectivoContado" type="hidden" value="0">
           <input id="cashOutflows" name="salidasEfectivo" type="hidden" value="0">
-          <div class="allocation-preview"><div class="allocation-sales"><span>Venta del día</span><strong id="netSalesPreview">Q 0.00</strong></div><div class="allocation-capital"><span>Capital para depositar</span><strong id="capitalPreview">Q 0.00</strong></div><div class="allocation-gain"><span>Ganancia para depositar</span><strong id="personalPreview">Q 0.00</strong></div></div>
+          <div class="allocation-preview"><div class="allocation-sales"><span>Venta del día</span><strong id="netSalesPreview">Q 0.00</strong></div><div class="allocation-capital"><span>Capital de hoy para depositar</span><strong id="capitalPreview">Q 0.00</strong></div><div class="allocation-gain"><span>Ganancia de hoy para depositar</span><strong id="personalPreview">Q 0.00</strong></div></div>
+          <section class="fixed-reserve-summary form-span" aria-live="polite">
+            <h2>Depósito en efectivo</h2>
+            <div class="fixed-reserve-grid">
+              <article class="fixed-capital"><span>De este cierre</span><strong id="depositToday">—</strong></article>
+              <article class="fixed-gain"><span>Total con pendientes</span><strong id="depositAll">—</strong></article>
+            </div>
+            <p id="transferForecast" class="helper-text"></p>
+          </section>
           <button id="saveClosing" class="button button-primary" type="submit" disabled>Guardar cierre</button>
         </form>
       </section>

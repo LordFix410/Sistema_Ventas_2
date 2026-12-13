@@ -189,7 +189,7 @@ namespace CapaPresentacion
             Producto producto;
             try
             {
-                producto = new CN_Producto().BuscarPorCodigo(codigo);
+                producto = codigo.Length > 50 ? null : new CN_Producto().BuscarPorCodigo(codigo);
             }
             catch (Exception ex)
             {
@@ -197,6 +197,12 @@ namespace CapaPresentacion
                     "No se pudo buscar el producto", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 txtCodigoProducto.Focus();
                 txtCodigoProducto.SelectAll();
+                return;
+            }
+
+            if (producto == null && codigo.Any(char.IsWhiteSpace))
+            {
+                MostrarBuscadorProducto(codigo);
                 return;
             }
 
@@ -355,10 +361,16 @@ namespace CapaPresentacion
 
         private void btnBuscarProducto_Click(object sender, EventArgs e)
         {
+            MostrarBuscadorProducto(null);
+        }
+
+        private void MostrarBuscadorProducto(string busquedaInicial)
+        {
             // En ventas se muestra solo lo útil para elegir el artículo;
             // el stock se informa, pero no bloquea una venta si llega a cero.
             using (var modal = new mdProducto(false, true))
             {
+                modal.BusquedaInicial = busquedaInicial;
                 var result = modal.ShowDialog();
 
                 if (result == DialogResult.OK)

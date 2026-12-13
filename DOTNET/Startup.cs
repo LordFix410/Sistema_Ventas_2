@@ -41,6 +41,9 @@ namespace ImagenPDF
             var productImagesPath = ProductImageStorage.Root(configuration, environment);
             Directory.CreateDirectory(productImagesPath);
             Directory.CreateDirectory(Path.Combine(productImagesPath, "productos"));
+            var migratedProductImages = ProductImageStorage.MigrateLegacyProductImages(environment, productImagesPath);
+            if (migratedProductImages > 0)
+                System.Console.WriteLine($"Se copiaron {migratedProductImages} fotos de productos al almacenamiento persistente: {Path.Combine(productImagesPath, "productos")}");
             app.UseStaticFiles(new StaticFileOptions
             {
                 FileProvider = new PhysicalFileProvider(productImagesPath),

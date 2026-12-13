@@ -9,6 +9,37 @@ namespace CapaPresentacion.Utilidades
     /// <summary>Pequeñas mejoras comunes de teclado y lectura para los formularios.</summary>
     internal static class ExperienciaUsuario
     {
+        public static void AlinearBusqueda(Label titulo, Label etiqueta, ComboBox filtro, TextBox texto,
+            Button buscar, Button cancelar, params Button[] acciones)
+        {
+            const int margen = 12;
+            int alto = cancelar.Height;
+            int anchoBotones = buscar.Width + cancelar.Width + margen +
+                acciones.Sum(boton => boton.Width + margen);
+            int anchoFijo = etiqueta.Width + anchoBotones + 3 * margen;
+            int inicio = titulo.Left + titulo.PreferredWidth + 2 * margen;
+            int fin = titulo.Right - margen;
+            int y = titulo.Top + 5;
+            if (fin - inicio < anchoFijo + 260)
+            {
+                inicio = titulo.Left + margen;
+                y = titulo.Top + titulo.PreferredHeight + 3;
+            }
+            int disponible = Math.Min(400, Math.Max(160, fin - inicio - anchoFijo));
+            int x = Math.Max(inicio, fin - anchoFijo - disponible);
+            etiqueta.Location = new Point(x, y + (alto - etiqueta.Height) / 2);
+            filtro.SetBounds(etiqueta.Right + margen, y + (alto - filtro.Height) / 2, disponible / 2, filtro.Height);
+            texto.SetBounds(filtro.Right + margen, y + (alto - texto.Height) / 2, disponible - filtro.Width, texto.Height);
+            buscar.Location = new Point(texto.Right + margen, y);
+            cancelar.Location = new Point(buscar.Right + margen, y);
+            x = cancelar.Right;
+            foreach (Button boton in acciones)
+            {
+                boton.SetBounds(x + margen, y, boton.Width, alto);
+                x = boton.Right;
+            }
+        }
+
         public static void Aplicar(Form formulario, Control campoInicial = null, params Control[] excepcionesEnter)
         {
             if (formulario == null) return;
@@ -268,6 +299,21 @@ namespace CapaPresentacion.Utilidades
             tabla.AlternatingRowsDefaultCellStyle.BackColor = Color.FromArgb(240, 246, 250);
 
             EstilizarAccionesTabla(tabla);
+        }
+
+        private static readonly Lazy<Image> IconoSeleccion = new Lazy<Image>(() => Properties.Resources.Check);
+
+        internal static void PintarSeleccion(DataGridViewCellPaintingEventArgs e)
+        {
+            // Mantener la selección y los bordes de la fila sin pintar el relieve del botón.
+            e.PaintBackground(e.ClipBounds, true);
+            var icono = IconoSeleccion.Value;
+            var celda = e.CellBounds;
+            int lado = Math.Min(icono.Width, Math.Min(celda.Width, celda.Height) - 4);
+            if (lado > 0)
+                e.Graphics.DrawImage(icono, celda.X + (celda.Width - lado) / 2,
+                    celda.Y + (celda.Height - lado) / 2, lado, lado);
+            e.Handled = true;
         }
 
         private static void EstilizarAccionesTabla(DataGridView tabla)

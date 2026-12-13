@@ -10,9 +10,9 @@
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="stylesheet" href="css/app.css?v=18">
   <link rel="stylesheet" href="css/finanzas.css?v=8">
-  <link rel="stylesheet" href="css/dashboard.css?v=8">
+  <link rel="stylesheet" href="css/dashboard.css?v=9">
   <script src="/js/pwa.js?v=1" defer></script>
-  <script src="js/dashboard.js?v=7" defer></script>
+  <script src="js/fondos.js?v=1" defer></script><script src="js/metas.js?v=1" defer></script><script src="js/dashboard.js?v=9" defer></script>
 </head>
 <body class="finance-page dashboard-page">
   <nav class="site-nav">
@@ -30,7 +30,7 @@
   <main class="finance-wrap">
     <section id="loginPanel" class="finance-card login-panel">
       <p class="eyebrow">RESUMEN EJECUTIVO</p>
-      <h1>Auditoría de cuentas</h1>
+      <h1>Resumen financiero</h1>
       <p class="muted">Inicia sesión para revisar bancos, caja y cierres pendientes.</p>
       <form id="loginForm" class="finance-form">
         <label>Contraseña<input name="clave" type="password" autocomplete="current-password" required></label>
@@ -43,7 +43,7 @@
       <header class="finance-heading">
         <div>
           <p class="eyebrow">VISTA DE SOLO LECTURA</p>
-          <h1>Auditoría de cuentas</h1>
+          <h1>Resumen financiero</h1>
           <p id="monthLabel" class="muted"></p>
         </div>
         <div class="signed-in"><span id="responsibleName"></span><button id="logoutButton" class="button button-quiet" type="button">Salir</button></div>
@@ -55,6 +55,55 @@
         <article class="dash-card goal-gain"><h2>Total de Ganancia</h2><strong id="goalGain">Q 0.00</strong></article>
       </section>
 
+      <section id="monthly" hidden>
+        <article class="dash-card month-card">
+          <h2>Meta de ganancia del mes</h2>
+          <div class="month-top">
+            <div class="month-ring" id="ring"><strong id="ratio"></strong></div>
+            <div><strong id="earned"></strong><div id="target"></div><small id="remaining"></small></div>
+          </div>
+          <div class="month-stats"><div>Venta diaria necesaria<b id="needSales"></b></div><div>Ganancia diaria necesaria<b id="needGain"></b></div></div>
+          <p id="pace"></p>
+          <details><summary>Cómo se calcula y meta mínima</summary>
+            <p>Usamos la ganancia asignada por los cierres web vigentes del mes. Los depósitos y transferencias no la incrementan. La venta diaria se estima con el 39 %. Los días sin cierre cuentan como cero.</p>
+            <label>Meta mínima en este dispositivo (Q)<input type="number" id="floor" min="0" step="0.01" inputmode="decimal" placeholder="Automática"></label>
+            <small>Se toma el mayor valor entre este mínimo y las cuotas programadas. Borra el importe para volver al cálculo automático.</small>
+          </details>
+        </article>
+        <article class="dash-card month-card">
+          <h2>Proyección al cierre del mes</h2>
+          <strong id="forecast"></strong>
+          <div id="projection"></div>
+          <small id="basis"></small>
+        </article>
+        <article class="dash-card month-card">
+          <h2>Obligaciones del mes</h2>
+          <p id="payments"></p>
+          <progress id="coverage" max="100" value="0" aria-label="Porcentaje de cuotas cubierto"></progress>
+          <p id="dueAlert" role="status"></p>
+          <div id="billRows"></div>
+          <p id="excess"></p>
+          <a class="button button-quiet" href="salidas.html#fijas">Administrar gastos fijos</a>
+        </article>
+        <article class="dash-card month-card">
+          <h2>Ventas de los últimos 7 días</h2>
+          <div id="weekBars"></div>
+          <p id="weekStats"></p>
+        </article>
+        <article class="dash-card month-card">
+          <h2>Últimos seis meses</h2>
+          <select id="metric" aria-label="Indicador de los últimos seis meses">
+            <option value="ganancia">Ganancia asignada</option><option value="ventas">Ventas</option><option value="capital">Capital generado</option>
+            <option value="gastos">Salidas de ganancia</option><option value="neto">Ganancia menos salidas</option>
+          </select>
+          <div id="trendBars"></div>
+          <small>El mes actual es parcial. Las salidas incluyen los pagos desde Ganancia, también los registrados como Otros.</small>
+        </article>
+        <article class="dash-card month-card">
+          <h2>Más vendidos · 90 días</h2><div id="topProducts"></div>
+          <small>Unidades registradas en ventas de productos, descontando devoluciones.</small>
+        </article>
+      </section>
       <section class="dash-ledger" aria-label="Distribución del dinero">
         <h2 class="ledger-title">Dónde está cada quetzal</h2>
         <div class="ledger-head" aria-hidden="true"><span></span><span>Capital</span><span>Ganancia</span><span>Total</span></div>

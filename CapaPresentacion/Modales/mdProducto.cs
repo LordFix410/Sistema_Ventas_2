@@ -108,8 +108,16 @@ namespace CapaPresentacion.Modales
             txtBusqueda.Select();
         }
 
+        public string BusquedaInicial { get; set; }
+
         private void mdProducto_Shown(object sender, EventArgs e)
         {
+            if (!string.IsNullOrWhiteSpace(BusquedaInicial))
+            {
+                txtBusqueda.Text = BusquedaInicial;
+                btnBuscar.PerformClick();
+                return;
+            }
             txtBusqueda.Focus();
             txtBusqueda.SelectAll();
         }
@@ -157,6 +165,7 @@ namespace CapaPresentacion.Modales
 
         private void dgvData_CellDoubleClick(object sender, DataGridViewCellEventArgs e)
         {
+            if (e.ColumnIndex >= 0 && dgvData.Columns[e.ColumnIndex].Name == "Foto") return;
             if (e.RowIndex >= 0) AceptarProducto(e.RowIndex);
         }
 

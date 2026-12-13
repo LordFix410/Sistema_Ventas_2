@@ -6,8 +6,6 @@
   const loginMessage = $('#loginMessage');
   const pageMessage = $('#pageMessage');
   const currency = new Intl.NumberFormat('es-GT', {style: 'currency', currency: 'GTQ'});
-  const gainBank = /bam/i;
-  const capitalBank = /banrural/i;
   const centTolerance = 0.005;
 
   const number = value => Number(value || 0);
@@ -22,7 +20,7 @@
     loginPanel.hidden = signedIn;
     dashboardApp.hidden = !signedIn;
     if (signedIn) $('#responsibleName').textContent = name;
-    else loginForm.reset();
+    else { loginForm.reset(); $('#monthly').hidden=true; }
   }
 
   async function api(url, options = {}) {
@@ -120,7 +118,7 @@
       check(checks, 'warn', 'No hay bancos registrados para comparar sus saldos.');
     }
 
-    if (pendingCapital > centTolerance || pendingGain > centTolerance) {
+    if (pendingCapital >= 0 && pendingGain >= 0 && (pendingCapital > centTolerance || pendingGain > centTolerance)) {
       check(checks, 'warn', money(pendingCapital + pendingGain) + ' en cierres sin depositar (Capital ' + money(pendingCapital) + ' · Ganancia ' + money(pendingGain) + ').');
     } else if (pendingCapital < -centTolerance || pendingGain < -centTolerance) {
       check(checks, 'warn', 'Hay un saldo negativo en cierres pendientes. Revisa esos cierres antes de depositar.');
@@ -128,24 +126,29 @@
       check(checks, 'ok', 'No hay cierres pendientes de depositar.');
     }
 
-    const hasGainBank = banks.some(bank => gainBank.test(bank.nombre || ''));
-    const hasCapitalBank = banks.some(bank => capitalBank.test(bank.nombre || ''));
-    const gainOutsideBam = banks.filter(bank => !gainBank.test(bank.nombre || '')).reduce((sum, bank) => sum + number(bank.ganancia), 0);
-    const capitalInsideBam = banks.filter(bank => gainBank.test(bank.nombre || '')).reduce((sum, bank) => sum + number(bank.capital), 0);
-
-    if (!hasCapitalBank) check(checks, 'warn', 'No encuentro una cuenta llamada Banrural. Revisa el nombre del banco.');
-    if (!hasGainBank) check(checks, 'warn', 'No encuentro una cuenta llamada BAM. Revisa el nombre del banco.');
-    if (gainOutsideBam > centTolerance) check(checks, 'warn', 'Falta transferir ' + money(gainOutsideBam) + ' de ganancia desde Banrural hacia BAM.');
-    if (capitalInsideBam > centTolerance) check(checks, 'warn', 'BAM tiene ' + money(capitalInsideBam) + ' de capital; verifica que se haya transferido a Banrural.');
-    if (hasCapitalBank && hasGainBank && gainOutsideBam <= centTolerance && capitalInsideBam <= centTolerance) {
-      check(checks, 'ok', 'La ganancia está en BAM y el capital en Banrural, según los movimientos registrados.');
+    const plan = Fondos.calcular(banks);
+    if (!plan) {
+      check(checks, 'warn', Fondos.resumen(plan, currency));
+      return;
+    }
+    if (plan.compensado) check(checks, 'info', 'Compensación automática de ' + money(plan.compensado) +
+      ' entre capital de BAM y ganancia de Banrural. Los saldos bancarios totales se conservan.');
+    if (pendingCapital >= 0 && pendingGain > centTolerance) {
+      const despues = Fondos.calcular(banks, [{ idBanco: plan.banrural, ganancia: pendingGain }]);
+      const hoy = plan.fondo === 'Ganancia' ? 'Actualmente quedan ' + money(plan.monto) + ' de ganancia en Banrural. ' : '';
+      check(checks, 'info', hoy + 'Después de depositar todo en Banrural · ' + Fondos.resumen(despues, currency) +
+        (despues.adicional ? ' El depósito compensará otros ' + money(despues.adicional) + '.' : ''));
+    } else {
+      check(checks, plan.monto ? (plan.fondo === 'Capital' ? 'info' : 'warn') : 'ok', 'Con los saldos actuales · ' + Fondos.resumen(plan, currency));
     }
   }
 
   async function loadSummary() {
     message(pageMessage, 'Actualizando resumen…');
     try {
-      render(await api('/api/finanzas/resumen'));
+      const summary = await api('/api/finanzas/resumen?tendencias=true');
+      render(summary);
+      Metas.render(summary);
       message(pageMessage, 'Resumen actualizado.', true);
     } catch (error) {
       message(pageMessage, error.message);
@@ -194,5 +197,6 @@
     }
   }
 
+  window.addEventListener('pageshow', e => { if(e.persisted && !dashboardApp.hidden) loadSummary(); });
   initialize();
 })();

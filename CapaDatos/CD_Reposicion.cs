@@ -6,6 +6,33 @@ namespace CapaDatos
 {
     public class CD_Reposicion
     {
+        public DataTable AnalisisInventario()
+        {
+            return Consultar(@"DECLARE @hoy date=CONVERT(date,GETDATE());
+DECLARE @desde date=DATEADD(day,-89,@hoy);
+WITH Dev AS (SELECT IdDetalleVenta,SUM(Cantidad) Unidades,SUM(SubTotal) Importe
+ FROM dbo.DETALLE_DEVOLUCION_VENTA GROUP BY IdDetalleVenta),
+Ventas AS (
+ SELECT d.IdProducto,SUM(d.Cantidad-ISNULL(r.Unidades,0)) Unidades,
+ CASE WHEN SUM(CASE WHEN ISNULL(d.PrecioCompra,0)<=0 AND d.Cantidad>ISNULL(r.Unidades,0) THEN 1 ELSE 0 END)=0
+ THEN SUM(d.SubTotal-ISNULL(r.Importe,0)-(d.Cantidad-ISNULL(r.Unidades,0))*d.PrecioCompra) END Utilidad
+ FROM dbo.DETALLE_VENTA d JOIN dbo.VENTA v ON v.IdVenta=d.IdVenta LEFT JOIN Dev r ON r.IdDetalleVenta=d.IdDetalleVenta
+ WHERE v.FechaRegistro>=@desde AND v.FechaRegistro<DATEADD(day,1,@hoy) GROUP BY d.IdProducto)
+, Actividad AS (
+ SELECT IdProducto FROM dbo.DETALLE_VENTA WHERE FechaRegistro>=@desde
+ UNION SELECT d.IdProducto FROM dbo.DETALLE_COMPRA d JOIN dbo.COMPRA c ON c.IdCompra=d.IdCompra WHERE c.Anulada=0 AND c.FechaRegistro>=@desde
+ UNION SELECT v.IdProducto FROM dbo.DETALLE_DEVOLUCION_VENTA d JOIN dbo.DETALLE_VENTA v ON v.IdDetalleVenta=d.IdDetalleVenta
+ JOIN dbo.DEVOLUCION_VENTA r ON r.IdDevolucion=d.IdDevolucion WHERE r.FechaRegistro>=@desde)
+SELECT p.Codigo,p.Nombre,p.Stock,ISNULL(v.Unidades,0) AS Vendidas,
+ CAST(CASE WHEN p.Stock>0 THEN p.Stock*ISNULL(p.PrecioCompra,0) ELSE 0 END AS decimal(18,2)) Inversion,
+ CAST(v.Utilidad AS decimal(18,2)) Utilidad,
+ CASE WHEN a.IdProducto IS NULL AND p.FechaRegistro<@desde THEN 'Sí' ELSE 'No' END Inmovil,
+ CASE WHEN v.Unidades>0 THEN CEILING(90.0*(CASE WHEN p.Stock<0 THEN 0 ELSE p.Stock END)/NULLIF(v.Unidades,0)) END Dias,
+ CASE WHEN v.Unidades>0 AND CEILING(v.Unidades/3.0)>p.Stock THEN CEILING(v.Unidades/3.0)-p.Stock ELSE 0 END Reponer
+FROM dbo.PRODUCTO p LEFT JOIN Ventas v ON v.IdProducto=p.IdProducto LEFT JOIN Actividad a ON a.IdProducto=p.IdProducto
+WHERE p.Estado=1 OR p.Stock>0 OR v.Unidades>0 ORDER BY Vendidas DESC,p.Nombre;");
+        }
+
         public DataTable ListarGrupos()
         {
             return Consultar(@"SELECT IdGrupoReposicion, Nombre, CantidadMinima, CantidadMaxima, Activo

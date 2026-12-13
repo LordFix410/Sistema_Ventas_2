@@ -131,6 +131,273 @@ WHERE p.IdUsuario=@usuario AND p.CodigoPagina=@pagina) THEN 1 ELSE 0 END;", conn
             return Ok(result);
         }
 
+        [HttpGet("listado")]
+        public async Task<IActionResult> ListProducts([FromQuery] string? q = null, [FromQuery] int pagina = 1,
+            [FromQuery] int tamano = 25, [FromQuery] string estado = "todos")
+        {
+            if (!IsSignedIn) return Unauthorized();
+            if (string.IsNullOrWhiteSpace(ConnectionString)) return DatabaseNotConfigured();
+            q = q?.Trim() ?? string.Empty;
+            if (q.Length > 500) return BadRequest(new { mensaje = "La búsqueda admite hasta 500 caracteres." });
+            pagina = Math.Max(1, pagina);
+            tamano = Math.Clamp(tamano, 1, 50);
+            estado = (estado ?? "todos").Trim().ToLowerInvariant();
+            if (estado != "todos" && estado != "activos" && estado != "inactivos")
+                return BadRequest(new { mensaje = "El filtro de estado no es válido." });
+
+            var escaped = q.Replace("~", "~~").Replace("%", "~%").Replace("_", "~_").Replace("[", "~[");
+            var pattern = "%" + escaped + "%";
+            var stateFilter = estado == "activos" ? " AND p.Estado=1" : estado == "inactivos" ? " AND p.Estado=0" : string.Empty;
+            try
+            {
+                await using var connection = new SqlConnection(ConnectionString);
+                await connection.OpenAsync();
+                long total;
+                await using (var count = new SqlCommand($@"SELECT COUNT_BIG(*) FROM dbo.PRODUCTO p
+                    WHERE (@q='' OR p.Codigo LIKE @pattern ESCAPE '~' OR p.Nombre LIKE @pattern ESCAPE '~'
+                        OR ISNULL(p.Equivalencia,'') LIKE @pattern ESCAPE '~' OR ISNULL(p.Descripcion,'') LIKE @pattern ESCAPE '~'){stateFilter};", connection))
+                {
+                    count.Parameters.Add("@q", SqlDbType.VarChar, 500).Value = q;
+                    count.Parameters.Add("@pattern", SqlDbType.VarChar, 1002).Value = pattern;
+                    total = Convert.ToInt64(await count.ExecuteScalarAsync());
+                }
+
+                var items = new List<ProductListItem>();
+                await using (var command = new SqlCommand($@"SELECT p.IdProducto, p.Codigo, p.Nombre, p.Equivalencia,
+                        ISNULL(c.Descripcion,''), p.Stock, p.PrecioVenta, p.Estado, p.ImagenRuta
+                    FROM dbo.PRODUCTO p LEFT JOIN dbo.CATEGORIA c ON c.IdCategoria=p.IdCategoria
+                    WHERE (@q='' OR p.Codigo LIKE @pattern ESCAPE '~' OR p.Nombre LIKE @pattern ESCAPE '~'
+                        OR ISNULL(p.Equivalencia,'') LIKE @pattern ESCAPE '~' OR ISNULL(p.Descripcion,'') LIKE @pattern ESCAPE '~'){stateFilter}
+                    ORDER BY CASE WHEN p.Codigo=@q THEN 0 WHEN p.Equivalencia=@q THEN 1 WHEN p.Nombre=@q THEN 2 ELSE 3 END,
+                        p.Nombre, p.IdProducto OFFSET @offset ROWS FETCH NEXT @take ROWS ONLY;", connection))
+                {
+                    command.Parameters.Add("@q", SqlDbType.VarChar, 500).Value = q;
+                    command.Parameters.Add("@pattern", SqlDbType.VarChar, 1002).Value = pattern;
+                    command.Parameters.Add("@offset", SqlDbType.BigInt).Value = ((long)pagina - 1L) * tamano;
+                    command.Parameters.Add("@take", SqlDbType.Int).Value = tamano;
+                    await using var reader = await command.ExecuteReaderAsync();
+                    while (await reader.ReadAsync())
+                    {
+                        items.Add(new ProductListItem(reader.GetInt32(0), reader.IsDBNull(1) ? string.Empty : reader.GetString(1),
+                            reader.IsDBNull(2) ? string.Empty : reader.GetString(2), reader.IsDBNull(3) ? string.Empty : reader.GetString(3),
+                            reader.IsDBNull(4) ? string.Empty : reader.GetString(4), reader.IsDBNull(5) ? 0 : reader.GetInt32(5),
+                            reader.IsDBNull(6) ? 0m : reader.GetDecimal(6), !reader.IsDBNull(7) && reader.GetBoolean(7),
+                            reader.IsDBNull(8) ? null : reader.GetString(8)));
+                    }
+                }
+                return Ok(new ProductListResponse(items, total, pagina, tamano));
+            }
+            catch (SqlException ex) when (ex.Number == 229)
+            {
+                return StatusCode(403, new { mensaje = "La conexión SQL no tiene permiso para consultar el catálogo de productos." });
+            }
+            catch (SqlException ex) when (ex.Number == 207 || ex.Number == 208)
+            {
+                _logger.LogError(ex, "No se pudo consultar el catálogo web de productos.");
+                return StatusCode(503, new { mensaje = "La tabla o las columnas del catálogo no coinciden con el esquema de productos." });
+            }
+        }
+
+        [HttpGet("{id:int}")]
+        public Task<IActionResult> GetProduct(int id) => ReadProduct(id, null);
+
+        [HttpGet("por-codigo")]
+        public Task<IActionResult> GetProductByCode([FromQuery] string? codigo) =>
+            ReadProduct(null, codigo?.Trim().ToUpperInvariant() ?? string.Empty);
+
+        private async Task<IActionResult> ReadProduct(int? id, string? codigo)
+        {
+            if (!IsSignedIn) return Unauthorized();
+            if (string.IsNullOrWhiteSpace(ConnectionString)) return DatabaseNotConfigured();
+            await using var connection = new SqlConnection(ConnectionString);
+            await connection.OpenAsync();
+            if (codigo != null && (codigo.Length == 0 || codigo.Length > 50))
+                return BadRequest(new { mensaje = "El código debe tener entre 1 y 50 caracteres." });
+            await using var command = new SqlCommand(@"SELECT p.IdProducto, p.Codigo, p.Nombre, p.Descripcion, p.Equivalencia,
+                    p.IdCategoria, p.IdGrupoReposicion, p.CantidadMinima, p.CantidadMaxima, p.IdGrupoProveedor,
+                    p.PrecioCompra, p.PrecioVenta, ISNULL(p.Porcentaje,0)*100, p.Estado, p.ImagenRuta,
+                    ISNULL(c.Descripcion,''), ISNULL(gr.Nombre,''), ISNULL(gp.Nombre,'')
+                FROM dbo.PRODUCTO p
+                LEFT JOIN dbo.CATEGORIA c ON c.IdCategoria=p.IdCategoria
+                LEFT JOIN dbo.GRUPO_REPOSICION gr ON gr.IdGrupoReposicion=p.IdGrupoReposicion
+                LEFT JOIN dbo.GRUPO_PROVEEDOR gp ON gp.IdGrupoProveedor=p.IdGrupoProveedor
+                WHERE " + (codigo == null ? "p.IdProducto=@id" : "p.Codigo=@codigo"), connection);
+            if (codigo == null) command.Parameters.Add("@id", SqlDbType.Int).Value = id;
+            else command.Parameters.Add("@codigo", SqlDbType.VarChar, 50).Value = codigo;
+            await using var reader = await command.ExecuteReaderAsync();
+            if (!await reader.ReadAsync())
+            {
+                if (codigo != null) return NoContent();
+                return NotFound(new { mensaje = "No se encontró el producto." });
+            }
+            return Ok(new ProductDetailItem(reader.GetInt32(0), reader.GetString(1), reader.GetString(2),
+                reader.IsDBNull(3) ? string.Empty : reader.GetString(3), reader.IsDBNull(4) ? string.Empty : reader.GetString(4),
+                reader.GetInt32(5), reader.IsDBNull(6) ? (int?)null : reader.GetInt32(6),
+                reader.IsDBNull(7) ? (int?)null : reader.GetInt32(7), reader.IsDBNull(8) ? (int?)null : reader.GetInt32(8),
+                reader.IsDBNull(9) ? (int?)null : reader.GetInt32(9), reader.IsDBNull(10) ? 0m : reader.GetDecimal(10),
+                reader.IsDBNull(11) ? 0m : reader.GetDecimal(11), reader.IsDBNull(12) ? 0m : reader.GetDecimal(12),
+                !reader.IsDBNull(13) && reader.GetBoolean(13), reader.IsDBNull(14) ? null : reader.GetString(14),
+                reader.IsDBNull(15) ? string.Empty : reader.GetString(15), reader.IsDBNull(16) ? string.Empty : reader.GetString(16),
+                reader.IsDBNull(17) ? string.Empty : reader.GetString(17)));
+        }
+
+        [HttpPut("{id:int}")]
+        [RequestSizeLimit(8L * 1024 * 1024)]
+        public async Task<IActionResult> UpdateProduct(int id, [FromBody] ProductRequest request)
+        {
+            if (!IsSignedIn) return Unauthorized();
+            if (string.IsNullOrWhiteSpace(ConnectionString)) return DatabaseNotConfigured();
+            var codigo = request.Codigo?.Trim().ToUpperInvariant() ?? string.Empty;
+            var nombre = request.Nombre?.Trim().ToUpperInvariant() ?? string.Empty;
+            var descripcion = string.IsNullOrWhiteSpace(request.Descripcion) ? null : request.Descripcion.Trim().ToUpperInvariant();
+            var equivalencia = string.IsNullOrWhiteSpace(request.Equivalencia) ? null : request.Equivalencia.Trim().ToUpperInvariant();
+            if (string.IsNullOrWhiteSpace(codigo) || codigo.Length > 50 || string.IsNullOrWhiteSpace(nombre) || nombre.Length > 500 ||
+                (descripcion?.Length ?? 0) > 500 || (equivalencia?.Length ?? 0) > 500)
+                return BadRequest(new { mensaje = "El código admite hasta 50 caracteres; nombre, descripción y equivalencia admiten hasta 500." });
+            if (request.PrecioCompra < 0 || request.Porcentaje < 0 || request.Porcentaje > 100000)
+                return BadRequest(new { mensaje = "El costo y el porcentaje deben ser valores válidos y no negativos." });
+            var purchasePrice = request.PrecioCompra;
+            var salePrice = request.PrecioVenta;
+            if (!request.Estado && purchasePrice == 0 && salePrice == 0)
+            {
+                // Permite actualizar datos de productos inactivos antiguos sin precios registrados.
+            }
+            else if (request.CalcularCosto || purchasePrice == 0)
+            {
+                if (request.Porcentaje <= 0 || salePrice <= 0 || Math.Abs(salePrice * 4 - Math.Round(salePrice * 4)) > 0.0001m)
+                    return BadRequest(new { mensaje = "Para calcular el costo, indica precio de venta válido en intervalos de Q0.25 y un porcentaje mayor que cero." });
+                purchasePrice = decimal.Round(salePrice / (1m + request.Porcentaje / 100m), 2, MidpointRounding.AwayFromZero);
+                if (purchasePrice <= 0) return BadRequest(new { mensaje = "Con esos datos, el costo calculado es menor a Q0.01." });
+            }
+            else
+            {
+                var target = purchasePrice * (1m + request.Porcentaje / 100m);
+                salePrice = decimal.Ceiling(target * 4m) / 4m;
+            }
+            if (purchasePrice > 99999999.99m || salePrice < 0 || salePrice > 99999999.99m || (request.Estado && salePrice <= 0) ||
+                (salePrice > 0 && Math.Abs(salePrice * 4 - Math.Round(salePrice * 4)) > 0.0001m))
+                return BadRequest(new { mensaje = "El costo o el precio de venta excede los límites o no respeta los intervalos de Q0.25." });
+            if (!request.IdGrupoReposicion.HasValue && (!request.CantidadMinima.HasValue || !request.CantidadMaxima.HasValue ||
+                request.CantidadMinima.Value < 0 || request.CantidadMaxima.Value < request.CantidadMinima.Value))
+                return BadRequest(new { mensaje = "Sin grupo de productos, indica cantidades mínimas y máximas válidas." });
+
+            await using var connection = new SqlConnection(ConnectionString);
+            await connection.OpenAsync();
+            string? oldImagePath;
+            await using (var lookup = new SqlCommand("SELECT ImagenRuta FROM dbo.PRODUCTO WHERE IdProducto=@id", connection))
+            {
+                lookup.Parameters.Add("@id", SqlDbType.Int).Value = id;
+                var value = await lookup.ExecuteScalarAsync();
+                if (value == null) return NotFound(new { mensaje = "No se encontró el producto." });
+                oldImagePath = value == DBNull.Value ? null : Convert.ToString(value);
+            }
+
+            string? newImageRelativePath = request.QuitarImagen ? null : oldImagePath;
+            string? newImageAbsolutePath = null;
+            try
+            {
+                if (!string.IsNullOrWhiteSpace(request.ImagenBase64))
+                {
+                    var bytes = Convert.FromBase64String(request.ImagenBase64);
+                    if (bytes.Length == 0 || bytes.Length > 5L * 1024 * 1024)
+                        return BadRequest(new { mensaje = "La foto debe pesar como máximo 5 MB." });
+                    var extension = request.ImagenTipo?.ToLowerInvariant() switch { "image/jpeg" => ".jpg", "image/png" => ".png", _ => null };
+                    if (extension == null || !IsValidImage(bytes, extension))
+                        return BadRequest(new { mensaje = "La foto debe ser una imagen JPG o PNG válida." });
+                    var folder = ProductImageStorage.ProductsFolder(_configuration, _environment);
+                    Directory.CreateDirectory(folder);
+                    var fileName = Guid.NewGuid().ToString("N") + extension;
+                    newImageAbsolutePath = Path.Combine(folder, fileName);
+                    newImageRelativePath = "productos/" + fileName;
+                    await System.IO.File.WriteAllBytesAsync(newImageAbsolutePath, bytes);
+                }
+            }
+            catch (FormatException) { return BadRequest(new { mensaje = "No se pudo leer la fotografía seleccionada." }); }
+            catch (IOException ex)
+            {
+                DeleteNewImage(newImageAbsolutePath);
+                _logger.LogError(ex, "No se pudo guardar la foto al actualizar el producto {ProductId}.", id);
+                return StatusCode(503, new { mensaje = "No se pudo guardar la foto en la carpeta de imágenes del servidor." });
+            }
+            catch (UnauthorizedAccessException ex)
+            {
+                DeleteNewImage(newImageAbsolutePath);
+                _logger.LogError(ex, "No hay permiso para guardar la foto del producto {ProductId}.", id);
+                return StatusCode(503, new { mensaje = "El servicio web no tiene permiso para guardar la foto." });
+            }
+
+            try
+            {
+                await using var command = new SqlCommand("dbo.sp_ModificarProducto", connection) { CommandType = CommandType.StoredProcedure };
+                command.Parameters.Add("@IdProducto", SqlDbType.Int).Value = id;
+                command.Parameters.Add("@Codigo", SqlDbType.VarChar, 50).Value = codigo;
+                command.Parameters.Add("@Nombre", SqlDbType.VarChar, 500).Value = nombre;
+                command.Parameters.Add("@Descripcion", SqlDbType.VarChar, 500).Value = (object?)descripcion ?? DBNull.Value;
+                command.Parameters.Add("@IdCategoria", SqlDbType.Int).Value = request.IdCategoria;
+                var margin = command.Parameters.Add("@Porcentaje", SqlDbType.Decimal); margin.Precision = 9; margin.Scale = 4; margin.Value = request.Porcentaje / 100m;
+                var cost = command.Parameters.Add("@PrecioCompra", SqlDbType.Decimal); cost.Precision = 10; cost.Scale = 2; cost.Value = purchasePrice;
+                var sale = command.Parameters.Add("@PrecioVenta", SqlDbType.Decimal); sale.Precision = 10; sale.Scale = 2; sale.Value = salePrice;
+                command.Parameters.Add("@Estado", SqlDbType.Bit).Value = request.Estado;
+                var result = command.Parameters.Add("@Resultado", SqlDbType.Bit); result.Direction = ParameterDirection.Output;
+                var message = command.Parameters.Add("@Mensaje", SqlDbType.VarChar, 500); message.Direction = ParameterDirection.Output;
+                command.Parameters.Add("@IdGrupoReposicion", SqlDbType.Int).Value = (object?)request.IdGrupoReposicion ?? DBNull.Value;
+                command.Parameters.Add("@CantidadMinima", SqlDbType.Int).Value = request.IdGrupoReposicion.HasValue ? DBNull.Value : (object?)request.CantidadMinima ?? DBNull.Value;
+                command.Parameters.Add("@CantidadMaxima", SqlDbType.Int).Value = request.IdGrupoReposicion.HasValue ? DBNull.Value : (object?)request.CantidadMaxima ?? DBNull.Value;
+                command.Parameters.Add("@IdGrupoProveedor", SqlDbType.Int).Value = (object?)request.IdGrupoProveedor ?? DBNull.Value;
+                command.Parameters.Add("@ImagenRuta", SqlDbType.NVarChar, 260).Value = (object?)newImageRelativePath ?? DBNull.Value;
+                command.Parameters.Add("@Equivalencia", SqlDbType.VarChar, 500).Value = (object?)equivalencia ?? DBNull.Value;
+                await command.ExecuteNonQueryAsync();
+                if (!Convert.ToBoolean(result.Value))
+                {
+                    DeleteNewImage(newImageAbsolutePath);
+                    return Conflict(new { mensaje = Convert.ToString(message.Value) ?? "No se pudo actualizar el producto." });
+                }
+            }
+            catch (SqlException ex)
+            {
+                DeleteNewImage(newImageAbsolutePath);
+                _logger.LogError(ex, "Error SQL al actualizar producto {ProductId}. Código SQL {SqlErrorNumber}.", id, ex.Number);
+                if (ex.Number == 8144 || ex.Number == 201 || ex.Number == 2812)
+                    return StatusCode(503, new { mensaje = "El procedimiento dbo.sp_ModificarProducto no coincide con la versión web. Actualiza los scripts de base de datos." });
+                if (ex.Number == 229) return StatusCode(403, new { mensaje = "La conexión SQL no tiene permiso para ejecutar dbo.sp_ModificarProducto." });
+                if (ex.Number == 2627 || ex.Number == 2601) return Conflict(new { mensaje = "Ya existe un producto con ese código." });
+                if (ex.Number == 547) return Conflict(new { mensaje = "La categoría o el grupo seleccionado ya no existe o no es válido. Actualiza los catálogos." });
+                return StatusCode(500, new { mensaje = $"SQL Server no pudo actualizar el producto (error {ex.Number})." });
+            }
+            catch
+            {
+                DeleteNewImage(newImageAbsolutePath);
+                throw;
+            }
+
+            if (!string.Equals(oldImagePath, newImageRelativePath, StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(oldImagePath))
+            {
+                await using var imageUseCheck = new SqlCommand("SELECT COUNT_BIG(*) FROM dbo.PRODUCTO WHERE ImagenRuta=@ruta", connection);
+                imageUseCheck.Parameters.Add("@ruta", SqlDbType.NVarChar, 260).Value = oldImagePath;
+                if (Convert.ToInt64(await imageUseCheck.ExecuteScalarAsync()) == 0) DeleteStoredProductImage(oldImagePath);
+            }
+            return Ok(new { idProducto = id, imagenRuta = newImageRelativePath, mensaje = "Producto actualizado. La existencia se conservó sin cambios." });
+        }
+
+        private void DeleteNewImage(string? path)
+        {
+            if (!string.IsNullOrWhiteSpace(path) && System.IO.File.Exists(path))
+            {
+                try { System.IO.File.Delete(path); }
+                catch (IOException ex) { _logger.LogWarning(ex, "No se pudo limpiar una foto temporal de producto."); }
+                catch (UnauthorizedAccessException ex) { _logger.LogWarning(ex, "No se pudo limpiar una foto de producto por falta de permisos."); }
+            }
+        }
+
+        private void DeleteStoredProductImage(string? relativePath)
+        {
+            var name = Path.GetFileName(relativePath ?? string.Empty);
+            if (string.IsNullOrWhiteSpace(name) ||
+                (!name.EndsWith(".jpg", StringComparison.OrdinalIgnoreCase) && !name.EndsWith(".png", StringComparison.OrdinalIgnoreCase)) ||
+                !string.Equals((relativePath ?? string.Empty).Replace('\\', '/'), "productos/" + name, StringComparison.OrdinalIgnoreCase)) return;
+            DeleteNewImage(Path.Combine(ProductImagesFolder(), name));
+        }
+
         private async Task<List<T>> ReadRowsAsync<T>(SqlConnection connection, string sql, Func<SqlDataReader, T> create, string label, List<string> warnings)
         {
             var rows = new List<T>();
@@ -292,8 +559,9 @@ WHERE p.IdUsuario=@usuario AND p.CodigoPagina=@pagina) THEN 1 ELSE 0 END;", conn
             var codigo = request.Codigo?.Trim().ToUpperInvariant() ?? string.Empty;
             var nombre = request.Nombre?.Trim().ToUpperInvariant() ?? string.Empty;
             var descripcion = string.IsNullOrWhiteSpace(request.Descripcion) ? null : request.Descripcion.Trim().ToUpperInvariant();
-            if (string.IsNullOrWhiteSpace(codigo) || codigo.Length > 50 || string.IsNullOrWhiteSpace(nombre) || nombre.Length > 500 || (descripcion?.Length ?? 0) > 500)
-                return BadRequest(new { mensaje = "El código admite hasta 50 caracteres; nombre y descripción admiten hasta 500." });
+            var equivalencia = string.IsNullOrWhiteSpace(request.Equivalencia) ? null : request.Equivalencia.Trim().ToUpperInvariant();
+            if (string.IsNullOrWhiteSpace(codigo) || codigo.Length > 50 || string.IsNullOrWhiteSpace(nombre) || nombre.Length > 500 || (descripcion?.Length ?? 0) > 500 || (equivalencia?.Length ?? 0) > 500)
+                return BadRequest(new { mensaje = "El código admite hasta 50 caracteres; nombre, descripción y equivalencia admiten hasta 500." });
             if (request.PrecioCompra < 0 || request.Porcentaje < 0 || request.Porcentaje > 100000)
                 return BadRequest(new { mensaje = "El costo y el porcentaje deben ser valores válidos y no negativos." });
             var purchasePrice = request.PrecioCompra;
@@ -382,6 +650,7 @@ WHERE p.IdUsuario=@usuario AND p.CodigoPagina=@pagina) THEN 1 ELSE 0 END;", conn
             command.Parameters.Add("@CantidadMaxima", SqlDbType.Int).Value = useGroup ? DBNull.Value : (object?)request.CantidadMaxima ?? DBNull.Value;
             command.Parameters.Add("@IdGrupoProveedor", SqlDbType.Int).Value = (object?)request.IdGrupoProveedor ?? DBNull.Value;
             command.Parameters.Add("@ImagenRuta", SqlDbType.NVarChar, 260).Value = (object?)imageRelativePath ?? DBNull.Value;
+            command.Parameters.Add("@Equivalencia", SqlDbType.VarChar, 500).Value = (object?)equivalencia ?? DBNull.Value;
             try { await command.ExecuteNonQueryAsync(); }
             catch (SqlException ex)
             {
@@ -511,11 +780,42 @@ WHERE p.IdUsuario=@usuario AND p.CodigoPagina=@pagina) THEN 1 ELSE 0 END;", conn
     public sealed class SupplierGroupRequest : NameRequest { public List<int>? Proveedores { get; set; } }
     public sealed class ProductRequest
     {
-        public string Codigo { get; set; } = ""; public string Nombre { get; set; } = ""; public string? Descripcion { get; set; }
+        public string Codigo { get; set; } = ""; public string Nombre { get; set; } = ""; public string? Descripcion { get; set; } public string? Equivalencia { get; set; }
         public int IdCategoria { get; set; } public decimal Porcentaje { get; set; } public decimal PrecioCompra { get; set; } public decimal PrecioVenta { get; set; } public bool CalcularCosto { get; set; }
         public bool Estado { get; set; } = true; public int? IdGrupoReposicion { get; set; } public int? CantidadMinima { get; set; }
         public int? CantidadMaxima { get; set; } public int? IdGrupoProveedor { get; set; }
-        public string? ImagenBase64 { get; set; } public string? ImagenTipo { get; set; }
+        public string? ImagenBase64 { get; set; } public string? ImagenTipo { get; set; } public bool QuitarImagen { get; set; }
+    }
+    public sealed class ProductListItem
+    {
+        public ProductListItem(int id, string codigo, string nombre, string equivalencia, string categoria, int stock,
+            decimal precioVenta, bool estado, string? imagenRuta)
+        { Id = id; Codigo = codigo; Nombre = nombre; Equivalencia = equivalencia; Categoria = categoria; Stock = stock; PrecioVenta = precioVenta; Estado = estado; ImagenRuta = imagenRuta; }
+        public int Id { get; } public string Codigo { get; } public string Nombre { get; } public string Equivalencia { get; }
+        public string Categoria { get; } public int Stock { get; } public decimal PrecioVenta { get; } public bool Estado { get; } public string? ImagenRuta { get; }
+    }
+    public sealed class ProductListResponse
+    {
+        public ProductListResponse(List<ProductListItem> items, long total, int pagina, int tamano) { Items = items; Total = total; Pagina = pagina; Tamano = tamano; }
+        public List<ProductListItem> Items { get; } public long Total { get; } public int Pagina { get; } public int Tamano { get; }
+    }
+    public sealed class ProductDetailItem
+    {
+        public ProductDetailItem(int id, string codigo, string nombre, string descripcion, string equivalencia, int idCategoria,
+            int? idGrupoReposicion, int? cantidadMinima, int? cantidadMaxima, int? idGrupoProveedor, decimal precioCompra,
+            decimal precioVenta, decimal porcentaje, bool estado, string? imagenRuta, string categoria, string grupoProducto, string grupoProveedor)
+        {
+            Id = id; Codigo = codigo; Nombre = nombre; Descripcion = descripcion; Equivalencia = equivalencia; IdCategoria = idCategoria;
+            IdGrupoReposicion = idGrupoReposicion; CantidadMinima = cantidadMinima; CantidadMaxima = cantidadMaxima; IdGrupoProveedor = idGrupoProveedor;
+            PrecioCompra = precioCompra; PrecioVenta = precioVenta; Porcentaje = porcentaje; Estado = estado; ImagenRuta = imagenRuta;
+            Categoria = categoria; GrupoProducto = grupoProducto; GrupoProveedor = grupoProveedor;
+        }
+        public int Id { get; } public string Codigo { get; } public string Nombre { get; } public string Descripcion { get; }
+        public string Equivalencia { get; } public int IdCategoria { get; } public int? IdGrupoReposicion { get; }
+        public int? CantidadMinima { get; } public int? CantidadMaxima { get; } public int? IdGrupoProveedor { get; }
+        public decimal PrecioCompra { get; } public decimal PrecioVenta { get; } public decimal Porcentaje { get; }
+        public bool Estado { get; } public string? ImagenRuta { get; } public string Categoria { get; }
+        public string GrupoProducto { get; } public string GrupoProveedor { get; }
     }
     public class OptionItem { public OptionItem(int id, string nombre) { Id = id; Nombre = nombre; } public int Id { get; } public string Nombre { get; } }
     public sealed class ReplenishmentItem : OptionItem

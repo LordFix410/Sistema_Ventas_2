@@ -25,3 +25,19 @@
 .expense-confirm-dialog .dialog-actions{display:grid;grid-template-columns:1fr 1fr;gap:9px;margin-top:16px}
 .expense-confirm-dialog .dialog-actions .button{min-height:46px}
 @media(max-width:620px){.expense-entry-form{grid-template-columns:1fr;gap:12px}.expense-entry-form .payer-picker,.expense-entry-form .expense-help,.expense-entry-form>button,.selected-concept{grid-column:auto}.payer-options{grid-template-columns:repeat(2,minmax(0,1fr))}.payer-options label:last-child:nth-child(odd){grid-column:1/-1}.expense-confirm-dialog form{padding:17px}.expense-confirm-dialog dl>div{grid-template-columns:100px minmax(0,1fr)}}
+
+#fijas summary{font-weight:750;cursor:pointer;color:#164766;padding:5px 0}
+#fixedCount{float:right;color:#157056}
+#fixedList article{display:flex;gap:10px;align-items:center;flex-wrap:wrap;border-top:1px solid #dce5ed;padding:13px 0}
+#fixedList article div{flex:1 1 210px;overflow-wrap:anywhere}
+#fixedList small,#fixedPreview{display:block;color:#476276;margin-top:5px;line-height:1.5}
+#fixedList button{padding:8px 12px;min-height:42px}
+#fixedDialog{max-height:92dvh;overflow:auto}
+.fixed-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.fixed-fields label,.fixed-fields input{min-width:0;max-width:100%}
+#fixedForm #applyRow{display:flex;align-items:center;gap:10px}
+#applyRow input{width:20px;height:20px;flex:none}
+@media(max-width:390px){.fixed-fields{grid-template-columns:1fr}}
+
+#splitRows label{display:grid;grid-template-columns:1fr 110px;gap:8px;align-items:center;margin:8px 0;overflow-wrap:anywhere}
+#fixedForm #applyRow[hidden],#splitFields[hidden]{display:none}

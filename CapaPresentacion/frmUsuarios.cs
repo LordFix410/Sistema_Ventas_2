@@ -46,13 +46,25 @@ namespace CapaPresentacion
                 TextImageRelation = TextImageRelation.ImageBeforeText,
                 BackColor = System.Drawing.Color.FromArgb(31, 111, 166), ForeColor = System.Drawing.Color.White,
                 FlatStyle = FlatStyle.Flat, Cursor = Cursors.Hand,
-                Location = new System.Drawing.Point(318, 98), Size = new System.Drawing.Size(150, 38),
+                Size = new System.Drawing.Size(150, btnCancelar.Height),
                 Anchor = AnchorStyles.Top | AnchorStyles.Left,
                 Enabled = usuarioActual != null && (usuarioActual.EsAdministradorPrincipal || usuarioActual.EsSuperAdministradorWeb)
             };
             btnPermisosWeb.FlatAppearance.BorderSize = 0;
             btnPermisosWeb.Click += btnPermisosWeb_Click;
             Controls.Add(btnPermisosWeb);
+            btnPermisosWeb.BringToFront();
+            Resize += (s, e) => AjustarBarraBusqueda();
+            AjustarBarraBusqueda();
+        }
+
+        private void AjustarBarraBusqueda()
+        {
+            if (IsDisposed || btnPermisosWeb == null) return;
+            label10.Width = Math.Max(250, ClientSize.Width - label10.Left - 17);
+            ExperienciaUsuario.AlinearBusqueda(label10, label11, cboBuscar, txtBusqueda, btnBuscar,
+                btnCancelar, btnPermisosWeb);
+            label10.Height = btnCancelar.Bottom - label10.Top + 5;
         }
 
         private void btnPermisosWeb_Click(object sender, EventArgs e)
@@ -254,15 +266,7 @@ namespace CapaPresentacion
 
             if (e.ColumnIndex == 0)
             {
-                e.Paint(e.CellBounds, DataGridViewPaintParts.All);
-
-                var w = Properties.Resources.Check.Width;
-                var h = Properties.Resources.Check.Height;
-                var x = e.CellBounds.Left + (e.CellBounds.Width - w) / 2;
-                var y = e.CellBounds.Top + (e.CellBounds.Height - h) / 2;
-
-                e.Graphics.DrawImage(Properties.Resources.Check, new Rectangle (x,y,w,h));
-                e.Handled = true;
+                ExperienciaUsuario.PintarSeleccion(e);
             }
         }
 

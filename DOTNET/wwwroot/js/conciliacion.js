@@ -38,7 +38,7 @@
     const cell = document.createElement('td');
     const label = document.createElement('label');
     label.className = 'reconciliation-input-label';
-    label.textContent = fund;
+    label.textContent = locationKey === 'caja' ? fund : 'Total del banco';
     const input = document.createElement('input');
     input.type = 'number';
     input.min = '0';
@@ -49,7 +49,7 @@
     input.dataset.fund = fund;
     input.dataset.expected = String(expected);
     input.placeholder = Number(expected).toFixed(2);
-    input.setAttribute('aria-label', `${locationName}: saldo real de ${fund}`);
+    input.setAttribute('aria-label', locationName + ' · ' + label.textContent);
     input.addEventListener('input', updateTotals);
     label.append(input);
     cell.append(label);
@@ -79,8 +79,13 @@
     const bam = snapshot.bancos.find(bank => /\bbam\b/i.test(bank.nombre));
     const input = (location, fund) => Number($(`#balanceRows input[data-location="${location}"][data-fund="${fund}"]`).value);
     const bankBalances = snapshot.bancos.map(bank => {
-      if (bank.idBanco === banrural.idBanco) return { idBanco: bank.idBanco, saldoCapital: input('banrural', 'Capital'), saldoGanancia: 0 };
-      if (bank.idBanco === bam.idBanco) return { idBanco: bank.idBanco, saldoCapital: 0, saldoGanancia: input('bam', 'Ganancia') };
+      if (bank.idBanco === banrural.idBanco || bank.idBanco === bam.idBanco) {
+        const rural = bank.idBanco === banrural.idBanco;
+        const total = rural ? input('banrural', 'Capital') : input('bam', 'Ganancia');
+        const pending = Math.max(0, Math.min(total, rural ? bank.ganancia : bank.capital));
+        const primary = Math.round((total - pending) * 100) / 100;
+        return { idBanco: bank.idBanco, saldoCapital: rural ? primary : pending, saldoGanancia: rural ? pending : primary };
+      }
       // Las cuentas adicionales, si existen, permanecen en el saldo que ya registra el sistema.
       return { idBanco: bank.idBanco, saldoCapital: bank.capital, saldoGanancia: bank.ganancia };
     });
@@ -214,18 +219,20 @@
     snapshot = data;
     const banrural = data.bancos.find(bank => /banrural/i.test(bank.nombre));
     const bam = data.bancos.find(bank => /\bbam\b/i.test(bank.nombre));
-    namedBanksAvailable = Boolean(banrural && bam && banrural.idBanco !== bam.idBanco);
+    namedBanksAvailable = Boolean(banrural && bam && banrural.idBanco !== bam.idBanco &&
+      data.bancos.filter(b => /banrural/i.test(b.nombre)).length === 1 &&
+      data.bancos.filter(b => /bam/i.test(b.nombre)).length === 1);
     const body = $('#balanceRows');
     body.replaceChildren();
     if (!namedBanksAvailable) {
-      message('No encontré las cuentas Banrural y BAM activas. Revisa sus nombres en la sección de bancos.', false);
+      message('Se necesita una sola cuenta activa de Banrural y una de BAM. Revisa sus nombres en la sección de bancos.', false);
       $('#saveReconciliation').disabled = true;
       renderHistory(data.historial);
       return;
     }
     $('#saveReconciliation').disabled = false;
-    addRow(body, 'Banrural', 'banrural', banrural.capital, banrural.ganancia, ['Capital']);
-    addRow(body, 'BAM', 'bam', bam.capital, bam.ganancia, ['Ganancia']);
+    addRow(body, 'Banrural', 'banrural', banrural.capital + banrural.ganancia, 0, ['Capital']);
+    addRow(body, 'BAM', 'bam', 0, bam.capital + bam.ganancia, ['Ganancia']);
     addRow(body, 'Efectivo en caja', 'caja', data.caja.capital, data.caja.ganancia, ['Capital', 'Ganancia']);
     updateTotals();
     renderHistory(data.historial);
@@ -276,6 +283,10 @@
     const confirmation = [
       `Guardar conciliación del ${form.get('fecha')}?`,
       '',
+      ...snapshot.bancos.map(bank => {
+        const row = saldos.find(s => s.idBanco === bank.idBanco);
+        return bank.nombre + ' · Capital ' + currency.format(row.saldoCapital) + ' · Ganancia ' + currency.format(row.saldoGanancia);
+      }),
       `Ajuste Capital: ${currency.format(adjustment.capital)}`,
       `Ajuste Ganancia: ${currency.format(adjustment.gain)}`,
       `Diferencia total: ${currency.format(adjustment.capital + adjustment.gain)}`,

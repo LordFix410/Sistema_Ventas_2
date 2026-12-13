@@ -297,6 +297,7 @@ namespace CapaDatos
             var expresiones = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
             {
                 ["Codigo"] = "p.Codigo",
+                ["Equivalencia"] = "p.Equivalencia",
                 ["Nombre"] = "p.Nombre",
                 ["Descripcion"] = "p.Descripcion",
                 ["Categoria"] = "c.DESCRIPCION",
@@ -308,46 +309,45 @@ namespace CapaDatos
                 ["GrupoProveedores"] = "gp.Nombre",
                 ["CantidadMinima"] = "CONVERT(varchar(20), COALESCE(p.CantidadMinima, gr.CantidadMinima))",
                 ["CantidadMaxima"] = "CONVERT(varchar(20), COALESCE(p.CantidadMaxima, gr.CantidadMaxima))",
-                ["Estado"] = "CASE WHEN p.Estado = 1 THEN 'Activo' ELSE 'Inactivo' END"
+                ["Estado"] = "p.Estado"
             };
             if (!expresiones.TryGetValue(columna ?? string.Empty, out string expresion))
                 throw new ArgumentException("El campo de búsqueda no es válido.");
 
-            var lista = new List<Producto>();
-            const string columnas = @"SELECT TOP (500) p.IdProducto, p.Codigo, p.Nombre, p.Descripcion,
-                c.IdCategoria, c.DESCRIPCION AS DescripcionCategoria, p.Stock, p.PrecioCompra, p.PrecioVenta,
-                p.Porcentaje, p.Estado, p.IdGrupoReposicion,
-                COALESCE(p.CantidadMinima, gr.CantidadMinima) AS CantidadMinima,
-                COALESCE(p.CantidadMaxima, gr.CantidadMaxima) AS CantidadMaxima,
-                p.IdGrupoProveedor, ISNULL(gr.Nombre, '') AS GrupoReposicion,
-                ISNULL(gp.Nombre, '') AS GrupoProveedores, p.ImagenRuta, p.Equivalencia
-                FROM dbo.PRODUCTO p
-                INNER JOIN dbo.CATEGORIA c ON c.IdCategoria = p.IdCategoria
-                LEFT JOIN dbo.GRUPO_REPOSICION gr ON gr.IdGrupoReposicion = p.IdGrupoReposicion
-                LEFT JOIN dbo.GRUPO_PROVEEDOR gp ON gp.IdGrupoProveedor = p.IdGrupoProveedor";
-
-            string filtroEstado = soloActivos ? " AND p.Estado = 1" : string.Empty;
-            string expresionNormalizada = "dbo.fn_NormalizarTextoBusqueda(" + expresion + ")";
-            using (SqlConnection conexion = new SqlConnection(Conexion.cadena))
-            using (SqlCommand comando = new SqlCommand(columnas + " WHERE " + expresionNormalizada +
-                " LIKE '%' + dbo.fn_NormalizarTextoBusqueda(@Busqueda) + '%'" + filtroEstado + " ORDER BY p.Nombre, p.Codigo", conexion))
-            {
-                comando.Parameters.Add("@Busqueda", SqlDbType.VarChar, 100).Value = termino ?? string.Empty;
-                conexion.Open();
-                using (SqlDataReader dr = comando.ExecuteReader())
-                {
-                    while (dr.Read())
-                    {
-                        lista.Add(MapearProductoBusqueda(dr));
-                    }
-                }
-            }
-            return lista;
+            return BuscarPorTerminos(expresion, termino, soloActivos);
         }
 
         public List<Producto> BuscarFlexible(string termino, bool soloActivos = true)
         {
-            string[] terminos = (termino ?? string.Empty).Split(new[] { ' ', '\t', '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+            const string campos = "ISNULL(p.Nombre, '') + ' ' + ISNULL(p.Equivalencia, '') + ' ' + ISNULL(p.Codigo, '') + ' ' + ISNULL(p.Descripcion, '')";
+            return BuscarPorTerminos(campos, termino, soloActivos);
+        }
+
+        private static bool? InterpretarEstado(string termino)
+        {
+            switch ((termino ?? string.Empty).Trim().ToLowerInvariant())
+            {
+                case "activo":
+                case "activos":
+                case "1": return true;
+                case "inactivo":
+                case "inactivos":
+                case "0": return false;
+                default: return null;
+            }
+        }
+
+        private static List<Producto> BuscarPorTerminos(string expresion, string termino, bool soloActivos)
+        {
+            bool? estado = null;
+            if (expresion == "p.Estado")
+            {
+                estado = InterpretarEstado(termino);
+                if (!estado.HasValue || (soloActivos && !estado.Value)) return new List<Producto>();
+            }
+            string[] terminos = (termino ?? string.Empty).Split((char[])null, StringSplitOptions.RemoveEmptyEntries)
+                .Where(parte => parte.Any(char.IsLetterOrDigit))
+                .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
             if (terminos.Length == 0) return new List<Producto>();
 
             const string columnas = @"SELECT TOP (500) p.IdProducto, p.Codigo, p.Nombre, p.Descripcion,
@@ -361,8 +361,8 @@ namespace CapaDatos
                 INNER JOIN dbo.CATEGORIA c ON c.IdCategoria = p.IdCategoria
                 LEFT JOIN dbo.GRUPO_REPOSICION gr ON gr.IdGrupoReposicion = p.IdGrupoReposicion
                 LEFT JOIN dbo.GRUPO_PROVEEDOR gp ON gp.IdGrupoProveedor = p.IdGrupoProveedor";
-            const string camposBusqueda = "dbo.fn_NormalizarTextoBusqueda(ISNULL(p.Nombre, '') + ' ' + ISNULL(p.Equivalencia, '') + ' ' + ISNULL(p.Codigo, '') + ' ' + ISNULL(p.Descripcion, ''))";
-            string[] filtros = terminos.Select((terminoParte, indice) =>
+            string camposBusqueda = "dbo.fn_NormalizarTextoBusqueda(" + expresion + ") COLLATE Latin1_General_100_CI_AI";
+            string[] filtros = estado.HasValue ? new[] { "p.Estado = @Estado" } : terminos.Select((terminoParte, indice) =>
                 camposBusqueda + " LIKE '%' + dbo.fn_NormalizarTextoBusqueda(@Busqueda" + indice + ") + '%'").ToArray();
             string filtroEstado = soloActivos ? " AND p.Estado = 1" : string.Empty;
             string consulta = columnas + " WHERE " + string.Join(" AND ", filtros) + filtroEstado + " ORDER BY p.Nombre, p.Codigo";
@@ -370,8 +370,11 @@ namespace CapaDatos
             using (SqlConnection conexion = new SqlConnection(Conexion.cadena))
             using (SqlCommand comando = new SqlCommand(consulta, conexion))
             {
-                for (int i = 0; i < terminos.Length; i++)
-                    comando.Parameters.Add("@Busqueda" + i, SqlDbType.VarChar, 500).Value = terminos[i];
+                if (estado.HasValue)
+                    comando.Parameters.Add("@Estado", SqlDbType.Bit).Value = estado.Value;
+                else
+                    for (int i = 0; i < terminos.Length; i++)
+                        comando.Parameters.Add("@Busqueda" + i, SqlDbType.VarChar, 500).Value = terminos[i];
                 conexion.Open();
                 using (SqlDataReader dr = comando.ExecuteReader())
                     while (dr.Read()) lista.Add(MapearProductoBusqueda(dr));

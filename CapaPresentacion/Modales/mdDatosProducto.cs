@@ -73,8 +73,9 @@ namespace CapaPresentacion.Modales
             IconoAplicacion.Aplicar(this);
             AplicarEstiloVisual();
             StartPosition = FormStartPosition.CenterParent;
-            FormBorderStyle = FormBorderStyle.FixedDialog;
-            MaximizeBox = false;
+            FormBorderStyle = FormBorderStyle.Sizable;
+            MaximizeBox = true;
+            ConfigurarEspacioDeEdicion();
             MinimizeBox = false;
             txtCodigo.MaxLength = 50;
             txtNombre.MaxLength = 500;
@@ -110,6 +111,107 @@ namespace CapaPresentacion.Modales
             txtCostoProducto.KeyDown += Precio_KeyDown;
             txtPorcentaje.KeyDown += Precio_KeyDown;
             txtPrecioVentaProducto.KeyDown += Precio_KeyDown;
+        }
+
+        private void ConfigurarEspacioDeEdicion()
+        {
+            const int lineasVisibles = 3;
+            label4.Text = "Descripción:";
+            label6.Text = "Equivalencia:";
+            label5.Text = "Categoría:";
+            foreach (TextBox campo in new[] { txtNombre, txtDescripcion, txtEquivalente })
+            {
+                campo.Multiline = true;
+                campo.WordWrap = true;
+                campo.ScrollBars = ScrollBars.Vertical;
+                campo.AcceptsReturn = true;
+            }
+
+            int linea = txtNombre.Font.Height;
+            int altoTexto = linea * lineasVisibles + 8;
+            int altoDatos = 30 + txtCodigo.Height + 3 * altoTexto + cboCategoria.Height + 5 * 10;
+            int altoInferior = Math.Max(176, 4 * cboGrupoProveedor.Height + 76);
+            int altoMinimo = altoDatos + altoInferior + 96;
+            int anchoMinimo = Math.Max(820, 44 * linea);
+            AutoScroll = true;
+            AutoScrollMinSize = new Size(anchoMinimo, altoMinimo);
+            Rectangle area = Screen.FromControl(this).WorkingArea;
+            Size borde = SizeFromClientSize(Size.Empty);
+            MinimumSize = new Size(Math.Min(anchoMinimo + borde.Width, area.Width),
+                Math.Min(altoMinimo + borde.Height, area.Height));
+            ClientSize = new Size(Math.Min(Math.Max(1040, anchoMinimo), area.Width - borde.Width),
+                Math.Min(altoMinimo + 24, area.Height - borde.Height));
+
+            void Distribuir()
+            {
+                if (IsDisposed || WindowState == FormWindowState.Minimized) return;
+                SuspendLayout();
+                int ancho = Math.Max(anchoMinimo, ClientSize.Width);
+                int alto = Math.Max(altoMinimo, ClientSize.Height);
+                int derecha = Math.Max(330, linea * 18);
+                int izquierda = ancho - derecha - 48;
+                int superior = alto - altoInferior - 96;
+                int x = izquierda + 32;
+                int y = superior + 28;
+                gbxDatosBasicos.SetBounds(16, 14, izquierda, superior);
+                gbxImagen.SetBounds(x, 14, derecha, superior);
+                gbxPrecio.SetBounds(16, y, izquierda, altoInferior);
+                gbxReposicion.SetBounds(x, y, derecha, altoInferior);
+
+                int inicio = Math.Max(label6.PreferredWidth, label4.PreferredWidth) + 28;
+                int altoCampo = altoTexto + (superior - altoDatos) / 3;
+                int fila = 30;
+                void Campo(Label etiqueta, Control control, int altura)
+                {
+                    etiqueta.Location = new Point(14, fila + 2);
+                    control.SetBounds(inicio, fila, izquierda - inicio - 14, altura);
+                    fila += altura + 10;
+                }
+                Campo(label2, txtCodigo, txtCodigo.Height);
+                Campo(label3, txtNombre, altoCampo);
+                Campo(label4, txtDescripcion, altoCampo);
+                Campo(label6, txtEquivalente, altoCampo);
+                Campo(label5, cboCategoria, cboCategoria.Height);
+
+                picFotoProduc.SetBounds(14, 28, derecha - 28, superior - 90);
+                int anchoBoton = (derecha - 44) / 3;
+                int posicion = 14;
+                foreach (Button boton in new[] { btnElegir, btnQuitar, btnGirar })
+                {
+                    boton.SetBounds(posicion, superior - 50, anchoBoton, 36);
+                    posicion += anchoBoton + 8;
+                }
+
+                fila = 32;
+                Campo(label18, txtCostoProducto, txtCostoProducto.Height);
+                Campo(labelPorcentaje, txtPorcentaje, txtPorcentaje.Height);
+                Campo(label19, txtPrecioVentaProducto, txtPrecioVentaProducto.Height);
+                int columna = label17.PreferredWidth + 24;
+                int paso = cboGrupoProveedor.Height + 10;
+                label17.Location = new Point(10, 30);
+                label14.Location = new Point(10, 30 + paso);
+                cboGrupoProveedor.SetBounds(columna, 28, derecha - columna - 12, cboGrupoProveedor.Height);
+                cboGrupoReposicion.SetBounds(columna, 28 + paso, derecha - columna - 12, cboGrupoReposicion.Height);
+                int limites = 28 + 2 * paso;
+                label16.Location = new Point(12, limites);
+                label15.Location = new Point(derecha / 2 + 6, limites);
+                txtCantidadMinima.SetBounds(12, limites + label16.Height + 3, derecha / 2 - 18, txtCantidadMinima.Height);
+                txtCantidadMaxima.SetBounds(label15.Left, txtCantidadMinima.Top, txtCantidadMinima.Width, txtCantidadMaxima.Height);
+
+                label8.Location = new Point(16, alto - 44);
+                cboEstado.SetBounds(label8.Right + 10, alto - 46, 170, cboEstado.Height);
+                posicion = ancho - 16;
+                foreach (Button boton in new[] { btnGuardar, btnCancelarUsuario, btnEliminar })
+                {
+                    int anchoAccion = Math.Max(132, TextRenderer.MeasureText(boton.Text, boton.Font).Width + 44);
+                    posicion -= anchoAccion;
+                    boton.SetBounds(posicion, alto - 54, anchoAccion, 40);
+                    posicion -= 10;
+                }
+                ResumeLayout(true);
+            }
+            Resize += (s, e) => Distribuir();
+            Distribuir();
         }
 
         private void CargarCatalogos(int? grupoProveedorActual, int? grupoReposicionActual)

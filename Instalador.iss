@@ -1,5 +1,5 @@
 #define MyAppName "Sistema de Ventas"
-#define MyAppVersion "1.11.30"
+#define MyAppVersion "1.12.13"
 #define MyAppExeName "SistemaVentas.exe"
 
 [Setup]

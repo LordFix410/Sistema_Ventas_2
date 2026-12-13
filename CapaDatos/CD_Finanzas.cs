@@ -16,6 +16,11 @@ namespace CapaDatos
                 {
                     try
                     {
+                        // Compatible con bases anteriores a la primera configuración de cuotas en la web.
+                        string vigencia;
+                        using (var esquema = new SqlCommand("SELECT COL_LENGTH('dbo.GASTO_PERSONAL','MesFin')", cn, tx))
+                            vigencia = esquema.ExecuteScalar() == DBNull.Value ? "" :
+                                " AND (g.MesInicio IS NULL OR g.MesInicio<=GETDATE()) AND (g.MesFin IS NULL OR EOMONTH(g.MesFin)>=CONVERT(date,GETDATE())) ";
                         using (SqlCommand crearPeriodo = new SqlCommand(@"
 INSERT dbo.GASTO_PERSONAL_PERIODO(IdGastoPersonal,Anio,Mes,MontoProgramado,FechaVencimiento)
 SELECT g.IdGastoPersonal,YEAR(GETDATE()),MONTH(GETDATE()),g.MontoMensual,
@@ -23,8 +28,8 @@ SELECT g.IdGastoPersonal,YEAR(GETDATE()),MONTH(GETDATE()),g.MontoMensual,
             ELSE DATEFROMPARTS(YEAR(GETDATE()),MONTH(GETDATE()),
                  CASE WHEN g.DiaVencimiento > DAY(EOMONTH(GETDATE())) THEN DAY(EOMONTH(GETDATE())) ELSE g.DiaVencimiento END) END
 FROM dbo.GASTO_PERSONAL g
-WHERE g.Activo=1 AND NOT EXISTS
-  (SELECT 1 FROM dbo.GASTO_PERSONAL_PERIODO p WHERE p.IdGastoPersonal=g.IdGastoPersonal AND p.Anio=YEAR(GETDATE()) AND p.Mes=MONTH(GETDATE()));", cn, tx))
+WHERE g.Activo=1 " + vigencia + @" AND NOT EXISTS
+  (SELECT 1 FROM dbo.GASTO_PERSONAL_PERIODO p WITH(UPDLOCK,HOLDLOCK) WHERE p.IdGastoPersonal=g.IdGastoPersonal AND p.Anio=YEAR(GETDATE()) AND p.Mes=MONTH(GETDATE()));", cn, tx))
                         {
                             crearPeriodo.ExecuteNonQuery();
                         }
@@ -39,38 +44,42 @@ SELECT c.IdCompra,pr.RazonSocial AS Proveedor,c.NumeroDocumento,
        CAST(c.MontoTotal-ISNULL(p.Pagado,0) AS decimal(12,2)) AS SaldoPendiente,
        DATEDIFF(day,CONVERT(date,GETDATE()),CONVERT(date,DATEADD(day,30,c.FechaRegistro))) AS DiasRestantes
 FROM dbo.COMPRA c JOIN dbo.PROVEEDOR pr ON pr.IdProveedor=c.IdProveedor
-OUTER APPLY(SELECT SUM(m.Monto) Pagado FROM dbo.FIN_MOVIMIENTO m WHERE m.IdCompra=c.IdCompra AND m.Tipo='Proveedor') p
+OUTER APPLY(SELECT SUM(m.Monto) Pagado FROM dbo.FIN_MOVIMIENTO m WHERE m.IdCompra=c.IdCompra AND m.Anulado=0 AND m.Tipo='Proveedor') p
 WHERE c.Anulada=0 AND c.MontoTotal>ISNULL(p.Pagado,0)
 ORDER BY DATEADD(day,30,c.FechaRegistro),pr.RazonSocial;
 
-SELECT CAST(ISNULL((SELECT SUM(MontoMensual) FROM dbo.GASTO_PERSONAL WHERE Activo=1),0) AS decimal(12,2)) GastosMensuales,
+SELECT CAST(ISNULL((SELECT SUM(MontoProgramado) FROM dbo.GASTO_PERSONAL_PERIODO WHERE Anio=YEAR(GETDATE()) AND Mes=MONTH(GETDATE())),0) AS decimal(12,2)) GastosMensuales,
        CAST(ISNULL((SELECT SUM(MontoTotal) FROM dbo.VENTA WHERE FechaRegistro>=CONVERT(date,GETDATE()) AND FechaRegistro<DATEADD(day,1,CONVERT(date,GETDATE()))),0) AS decimal(12,2)) VentaHoy;
 
-SELECT CAST(ISNULL((SELECT SUM(CapitalGenerado) FROM dbo.FIN_CIERRE_CAJA),0)-ISNULL((SELECT SUM(Monto) FROM dbo.FIN_MOVIMIENTO WHERE Tipo IN ('Empresa','Proveedor')),0) AS decimal(12,2)) CapitalDisponible,
-       CAST(ISNULL((SELECT SUM(GananciaGenerada) FROM dbo.FIN_CIERRE_CAJA),0)-ISNULL((SELECT SUM(Monto) FROM dbo.PAGO_GASTO_PERSONAL),0) AS decimal(12,2)) GananciaAcumulada,
-       CAST(ISNULL((SELECT SUM(c.MontoTotal) FROM dbo.COMPRA c WHERE c.Anulada=0),0)-ISNULL((SELECT SUM(Monto) FROM dbo.FIN_MOVIMIENTO WHERE Tipo='Proveedor'),0) AS decimal(12,2)) DeudaProveedores,
-       CAST(ISNULL((SELECT SUM(p.MontoProgramado) FROM dbo.GASTO_PERSONAL_PERIODO p),0)-ISNULL((SELECT SUM(Monto) FROM dbo.PAGO_GASTO_PERSONAL),0) AS decimal(12,2)) DeudaPersonal;
+SELECT CAST(ISNULL((SELECT SUM(CapitalGenerado) FROM dbo.FIN_CIERRE_CAJA),0)-ISNULL((SELECT SUM(Monto) FROM dbo.FIN_MOVIMIENTO WHERE Anulado=0 AND Tipo IN ('Empresa','Proveedor')),0) AS decimal(12,2)) CapitalDisponible,
+       CAST(ISNULL((SELECT SUM(GananciaGenerada) FROM dbo.FIN_CIERRE_CAJA),0)-ISNULL((SELECT SUM(Monto) FROM dbo.PAGO_GASTO_PERSONAL WHERE Anulado=0),0) AS decimal(12,2)) GananciaAcumulada,
+       CAST(ISNULL((SELECT SUM(c.MontoTotal) FROM dbo.COMPRA c WHERE c.Anulada=0),0)-ISNULL((SELECT SUM(Monto) FROM dbo.FIN_MOVIMIENTO WHERE Anulado=0 AND Tipo='Proveedor'),0) AS decimal(12,2)) DeudaProveedores,
+       CAST(ISNULL((SELECT SUM(CASE WHEN p.MontoProgramado>ISNULL(x.Pagado,0)
+          THEN p.MontoProgramado-ISNULL(x.Pagado,0) ELSE 0 END)
+        FROM dbo.GASTO_PERSONAL_PERIODO p
+        OUTER APPLY(SELECT SUM(Monto) Pagado FROM dbo.PAGO_GASTO_PERSONAL q
+                    WHERE q.Anulado=0 AND q.IdPeriodoGastoPersonal=p.IdPeriodoGastoPersonal) x),0) AS decimal(12,2)) DeudaPersonal;
 
 SELECT c.IdCompra,pr.RazonSocial+' - '+c.NumeroDocumento+' (Q '+FORMAT(c.MontoTotal-ISNULL(x.Pagado,0),'N2')+')' AS Etiqueta,
        CAST(c.MontoTotal-ISNULL(x.Pagado,0) AS decimal(12,2)) Saldo
 FROM dbo.COMPRA c JOIN dbo.PROVEEDOR pr ON pr.IdProveedor=c.IdProveedor
-OUTER APPLY(SELECT SUM(Monto) Pagado FROM dbo.FIN_MOVIMIENTO m WHERE m.IdCompra=c.IdCompra AND m.Tipo='Proveedor') x
+OUTER APPLY(SELECT SUM(Monto) Pagado FROM dbo.FIN_MOVIMIENTO m WHERE m.IdCompra=c.IdCompra AND m.Anulado=0 AND m.Tipo='Proveedor') x
 WHERE c.Anulada=0 AND c.MontoTotal>ISNULL(x.Pagado,0)
 ORDER BY c.FechaRegistro;
 
 SELECT p.IdPeriodoGastoPersonal,p.IdGastoPersonal,g.Nombre+' - Q '+FORMAT(p.MontoProgramado-ISNULL(x.Pagado,0),'N2') AS Etiqueta,
        CAST(p.MontoProgramado-ISNULL(x.Pagado,0) AS decimal(12,2)) Saldo
 FROM dbo.GASTO_PERSONAL_PERIODO p JOIN dbo.GASTO_PERSONAL g ON g.IdGastoPersonal=p.IdGastoPersonal
-OUTER APPLY(SELECT SUM(Monto) Pagado FROM dbo.PAGO_GASTO_PERSONAL q WHERE q.IdPeriodoGastoPersonal=p.IdPeriodoGastoPersonal) x
-WHERE p.Anio=YEAR(GETDATE()) AND p.Mes=MONTH(GETDATE()) AND p.MontoProgramado>ISNULL(x.Pagado,0) AND g.Activo=1;
+OUTER APPLY(SELECT SUM(Monto) Pagado FROM dbo.PAGO_GASTO_PERSONAL q WHERE q.Anulado=0 AND q.IdPeriodoGastoPersonal=p.IdPeriodoGastoPersonal) x
+WHERE p.Anio=YEAR(GETDATE()) AND p.Mes=MONTH(GETDATE()) AND p.MontoProgramado>ISNULL(x.Pagado,0);
 
 SELECT TOP 300 Fecha,Tipo,Concepto,Factura,Monto,Responsable FROM (
     SELECT m.Fecha,m.Tipo,m.Concepto,ISNULL(c.NumeroDocumento,'') Factura,m.Monto,u.NombreCompleto Responsable
-    FROM dbo.FIN_MOVIMIENTO m LEFT JOIN dbo.COMPRA c ON c.IdCompra=m.IdCompra LEFT JOIN dbo.USUARIO u ON u.IdUsuario=m.IdUsuario
+    FROM dbo.FIN_MOVIMIENTO m LEFT JOIN dbo.COMPRA c ON c.IdCompra=m.IdCompra LEFT JOIN dbo.USUARIO u ON u.IdUsuario=m.IdUsuario WHERE m.Anulado=0
     UNION ALL
     SELECT p.FechaPago,'Personal',g.Nombre,'',p.Monto,u.NombreCompleto
     FROM dbo.PAGO_GASTO_PERSONAL p JOIN dbo.GASTO_PERSONAL_PERIODO per ON per.IdPeriodoGastoPersonal=p.IdPeriodoGastoPersonal
-    JOIN dbo.GASTO_PERSONAL g ON g.IdGastoPersonal=per.IdGastoPersonal LEFT JOIN dbo.USUARIO u ON u.IdUsuario=p.IdUsuario
+    JOIN dbo.GASTO_PERSONAL g ON g.IdGastoPersonal=per.IdGastoPersonal LEFT JOIN dbo.USUARIO u ON u.IdUsuario=p.IdUsuario WHERE p.Anulado=0
 ) m WHERE Fecha>=@desde AND Fecha<@hasta ORDER BY Fecha DESC;
 
 SELECT TOP 1 IdCierre,FechaCierre,EfectivoContado,CapitalGenerado,GananciaGenerada
@@ -113,8 +122,8 @@ SELECT @inicio FechaInicio,@fondo FondoInicial,
 FROM (SELECT (SELECT SUM(MontoTotal) FROM dbo.VENTA WHERE FechaRegistro>=@inicio AND FechaRegistro<=GETDATE()) Ventas,
              (SELECT SUM(dc.PrecioCompra*dc.Cantidad) FROM dbo.DETALLE_VENTA dc JOIN dbo.VENTA x ON x.IdVenta=dc.IdVenta WHERE x.FechaRegistro>=@inicio AND x.FechaRegistro<=GETDATE()) Costo,
              (SELECT SUM((dc.PrecioVenta-dc.PrecioCompra)*dc.Cantidad) FROM dbo.DETALLE_VENTA dc JOIN dbo.VENTA x ON x.IdVenta=dc.IdVenta WHERE x.FechaRegistro>=@inicio AND x.FechaRegistro<=GETDATE()) Ganancia) v
-CROSS APPLY(SELECT ISNULL((SELECT SUM(Monto) FROM dbo.FIN_MOVIMIENTO WHERE MedioPago='Efectivo' AND Fecha>=@inicio AND Fecha<=GETDATE()),0)+
-                   ISNULL((SELECT SUM(Monto) FROM dbo.PAGO_GASTO_PERSONAL WHERE MedioPago='Efectivo' AND FechaPago>=@inicio AND FechaPago<=GETDATE()),0) Salidas) m
+CROSS APPLY(SELECT ISNULL((SELECT SUM(Monto) FROM dbo.FIN_MOVIMIENTO WHERE Anulado=0 AND MedioPago='Efectivo' AND Fecha>=@inicio AND Fecha<=GETDATE()),0)+
+                   ISNULL((SELECT SUM(Monto) FROM dbo.PAGO_GASTO_PERSONAL WHERE Anulado=0 AND MedioPago='Efectivo' AND FechaPago>=@inicio AND FechaPago<=GETDATE()),0) Salidas) m
 CROSS APPLY(SELECT ISNULL((SELECT SUM(Capital+Ganancia) FROM dbo.FIN_DEPOSITO WHERE Fecha>=@inicio AND Fecha<=GETDATE()),0) Depositos) d;";
             using (SqlConnection cn = new SqlConnection(Conexion.cadena))
             using (SqlCommand cmd = new SqlCommand(sql, cn))
@@ -144,7 +153,7 @@ CROSS APPLY(SELECT ISNULL((SELECT SUM(Capital+Ganancia) FROM dbo.FIN_DEPOSITO WH
 DECLARE @saldo decimal(12,2);
 SELECT @saldo=p.MontoProgramado-ISNULL(SUM(pg.Monto),0)
 FROM dbo.GASTO_PERSONAL_PERIODO p WITH(UPDLOCK,HOLDLOCK)
-LEFT JOIN dbo.PAGO_GASTO_PERSONAL pg ON pg.IdPeriodoGastoPersonal=p.IdPeriodoGastoPersonal
+LEFT JOIN dbo.PAGO_GASTO_PERSONAL pg ON pg.Anulado=0 AND pg.IdPeriodoGastoPersonal=p.IdPeriodoGastoPersonal
 WHERE p.IdPeriodoGastoPersonal=@id GROUP BY p.MontoProgramado;
 IF @saldo IS NULL OR @monto>@saldo THROW 51001,'El monto supera el saldo pendiente de este gasto personal.',1;
 INSERT dbo.PAGO_GASTO_PERSONAL(IdPeriodoGastoPersonal,IdUsuario,Monto,FechaPago,MedioPago,Referencia,Observaciones,CuentaOrigen,PagadoDesdeCaja)
@@ -161,7 +170,7 @@ VALUES(@id,@usuario,@monto,@fecha,@medio,@referencia,@concepto,'Personal',@pagad
                         {
                             if (tipo == "Proveedor")
                             {
-                                using (SqlCommand validar = new SqlCommand(@"IF NOT EXISTS (SELECT 1 FROM dbo.COMPRA WITH(UPDLOCK,HOLDLOCK) WHERE IdCompra=@id AND Anulada=0) THROW 51002,'La compra no existe o está anulada.',1; IF @monto > (SELECT c.MontoTotal-ISNULL(SUM(m.Monto),0) FROM dbo.COMPRA c WITH(UPDLOCK,HOLDLOCK) LEFT JOIN dbo.FIN_MOVIMIENTO m ON m.IdCompra=c.IdCompra AND m.Tipo='Proveedor' WHERE c.IdCompra=@id AND c.Anulada=0 GROUP BY c.MontoTotal) THROW 51003,'El pago supera el saldo pendiente de la factura.',1;", cn, tx))
+                                using (SqlCommand validar = new SqlCommand(@"IF NOT EXISTS (SELECT 1 FROM dbo.COMPRA WITH(UPDLOCK,HOLDLOCK) WHERE IdCompra=@id AND Anulada=0) THROW 51002,'La compra no existe o está anulada.',1; IF @monto > (SELECT c.MontoTotal-ISNULL(SUM(m.Monto),0) FROM dbo.COMPRA c WITH(UPDLOCK,HOLDLOCK) LEFT JOIN dbo.FIN_MOVIMIENTO m ON m.IdCompra=c.IdCompra AND m.Anulado=0 AND m.Tipo='Proveedor' WHERE c.IdCompra=@id AND c.Anulada=0 GROUP BY c.MontoTotal) THROW 51003,'El pago supera el saldo pendiente de la factura.',1;", cn, tx))
                                 {
                                     validar.Parameters.AddWithValue("@id", idRelacionado.Value);
                                     validar.Parameters.AddWithValue("@monto", monto);
@@ -221,7 +230,7 @@ DECLARE @ventas decimal(12,2),@costo decimal(12,2),@ganancia decimal(12,2),@sali
 SELECT @ventas=ISNULL((SELECT SUM(MontoTotal) FROM dbo.VENTA WHERE FechaRegistro>=@inicio AND FechaRegistro<=@ahora),0),
        @costo=ISNULL((SELECT SUM(d.PrecioCompra*d.Cantidad) FROM dbo.DETALLE_VENTA d JOIN dbo.VENTA v ON v.IdVenta=d.IdVenta WHERE v.FechaRegistro>=@inicio AND v.FechaRegistro<=@ahora),0),
        @ganancia=ISNULL((SELECT SUM((d.PrecioVenta-d.PrecioCompra)*d.Cantidad) FROM dbo.DETALLE_VENTA d JOIN dbo.VENTA v ON v.IdVenta=d.IdVenta WHERE v.FechaRegistro>=@inicio AND v.FechaRegistro<=@ahora),0);
-SELECT @salidas=ISNULL((SELECT SUM(Monto) FROM dbo.FIN_MOVIMIENTO WHERE MedioPago='Efectivo' AND Fecha>=@inicio AND Fecha<=@ahora),0)+ISNULL((SELECT SUM(Monto) FROM dbo.PAGO_GASTO_PERSONAL WHERE MedioPago='Efectivo' AND FechaPago>=@inicio AND FechaPago<=@ahora),0);
+SELECT @salidas=ISNULL((SELECT SUM(Monto) FROM dbo.FIN_MOVIMIENTO WHERE Anulado=0 AND MedioPago='Efectivo' AND Fecha>=@inicio AND Fecha<=@ahora),0)+ISNULL((SELECT SUM(Monto) FROM dbo.PAGO_GASTO_PERSONAL WHERE Anulado=0 AND MedioPago='Efectivo' AND FechaPago>=@inicio AND FechaPago<=@ahora),0);
 SELECT @depositos=ISNULL(SUM(Capital+Ganancia),0) FROM dbo.FIN_DEPOSITO WHERE Fecha>=@inicio AND Fecha<=@ahora;
 SET @esperado=@fondo+@ventas-@salidas-@depositos;
 SELECT @inicio FechaInicio,@fondo FondoInicial,@ventas Ventas,@costo Costo,@ganancia Ganancia,@esperado Esperado;", cn, tx))
@@ -281,8 +290,8 @@ VALUES(@usuario,@inicio,@ahora,@fondo,@ventas,@costo,@ganancia,@reserva,@capital
         private decimal SaldoDisponible(SqlConnection cn, SqlTransaction tx, bool ganancia)
         {
             string sql = ganancia
-                ? "SELECT ISNULL(SUM(GananciaGenerada),0)-ISNULL((SELECT SUM(Monto) FROM dbo.PAGO_GASTO_PERSONAL),0) FROM dbo.FIN_CIERRE_CAJA"
-                : "SELECT ISNULL(SUM(CapitalGenerado),0)-ISNULL((SELECT SUM(Monto) FROM dbo.FIN_MOVIMIENTO),0) FROM dbo.FIN_CIERRE_CAJA";
+                ? "SELECT ISNULL(SUM(GananciaGenerada),0)-ISNULL((SELECT SUM(Monto) FROM dbo.PAGO_GASTO_PERSONAL WHERE Anulado=0),0) FROM dbo.FIN_CIERRE_CAJA"
+                : "SELECT ISNULL(SUM(CapitalGenerado),0)-ISNULL((SELECT SUM(Monto) FROM dbo.FIN_MOVIMIENTO WHERE Anulado=0),0) FROM dbo.FIN_CIERRE_CAJA";
             using (SqlCommand cmd = new SqlCommand(sql, cn, tx)) return Convert.ToDecimal(cmd.ExecuteScalar());
         }
 

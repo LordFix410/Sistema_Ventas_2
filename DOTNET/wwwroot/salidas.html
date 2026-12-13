@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><meta name="theme-color" content="#0d2f47">
   <title>Salidas · Librería Digital</title><link rel="icon" href="/favicon.ico?v=1" type="image/x-icon"><link rel="apple-touch-icon" href="/favicon.png?v=1">
-  <link rel="stylesheet" href="css/app.css?v=18"><link rel="stylesheet" href="css/finanzas.css?v=6"><link rel="stylesheet" href="css/salidas.css?v=1"><script src="/js/pwa.js?v=1" defer></script><script src="js/salidas.js?v=6" defer></script>
+  <link rel="stylesheet" href="css/app.css?v=18"><link rel="stylesheet" href="css/finanzas.css?v=6"><link rel="stylesheet" href="css/salidas.css?v=2"><script src="/js/pwa.js?v=1" defer></script><script src="js/salidas.js?v=9" defer></script>
 </head>
 <body class="finance-page">
   <nav class="site-nav"><a class="brand" href="index.html">Librería Digital</a><div class="nav-links"><a href="index.html">Inicio</a><a href="dashboard.html">Dashboard</a><a href="finanzas.html">Cierres</a><a href="depositos.html">Depósitos</a><a class="active" href="salidas.html">Salidas</a><a href="conciliacion.html">Conciliación</a></div></nav>
@@ -11,13 +11,41 @@
     <section id="loginPanel" class="finance-card login-panel"><p class="eyebrow">ACCESO PROTEGIDO</p><h1>Registrar salidas</h1><p class="muted">Registra el fondo afectado y el lugar real de donde salió el dinero.</p><form id="loginForm" class="finance-form"><label>Contraseña<input name="clave" type="password" autocomplete="current-password" required></label><button class="button button-primary" type="submit">Entrar</button></form><p id="loginMessage" class="form-message" role="status"></p></section>
     <section id="moduleApp" hidden>
       <header class="finance-heading"><div><p class="eyebrow">MÓDULO DE SALIDAS</p><h1>Registrar salida</h1><p class="muted">Registra el monto, el motivo y quién pagó.</p></div><div class="signed-in"><span id="responsibleName"></span><button id="logoutButton" class="button button-quiet" type="button">Salir</button></div></header><p id="pageMessage" class="form-message" role="status"></p>
-      <section class="finance-card expense-card"><form id="expenseForm" class="finance-form expense-entry-form">
-        <label>¿Cuánto fue?<input name="monto" type="number" min="0.01" step="0.01" inputmode="decimal" placeholder="0.00" required></label>
+      <details class="finance-card" id="fijas">
+        <summary>Gastos fijos mensuales <span id="fixedCount"></span></summary>
+        <p class="helper-text">Programa las cuotas aquí. Registra el pago real en Salidas para descontarlo una sola vez.</p>
+        <button id="newFixed" type="button" class="button button-primary">Nueva cuota</button>
+        <p role="status" id="fixedMessage" class="form-message"></p>
+        <div id="fixedList"></div>
+      </details>
+      <dialog id="fixedDialog" class="expense-confirm-dialog">
+        <form id="fixedForm" class="finance-form">
+          <h2 id="fixedTitle">Nueva cuota</h2>
+          <label>Concepto<input name="nombre" maxlength="100" placeholder="Ej. Cuota del carro" required></label>
+          <div class="fixed-fields">
+            <label>Cuota mensual (Q)<input name="monto" type="number" min="0.01" max="99999999.99" step=".01" inputmode="decimal" required></label>
+            <label>Día de pago<input name="dia" type="number" min="1" max="31" inputmode="numeric" placeholder="Opcional"></label>
+            <label>Primer mes<input name="inicio" type="month" required></label>
+            <label>Último mes<input name="fin" type="month"></label>
+          </div>
+          <small>El último mes se incluye. Déjalo vacío para continuar cada mes. Si el día no existe, vence el último día del mes.</small>
+          <label id="applyRow"><input type="checkbox" name="aplicar"> Actualizar también el importe y vencimiento del mes actual</label>
+          <small id="fixedPreview"></small>
+          <p id="fixedError" role="alert" class="form-message"></p>
+          <div class="dialog-actions"><button class="button button-quiet" type="button" id="fixedBack">Cancelar</button><button class="button button-primary" id="fixedSave" type="submit">Guardar cuota</button></div>
+        </form>
+      </dialog>
+      <section class="finance-card expense-card"><form id="expenseForm" autocomplete="off" class="finance-form expense-entry-form">
+        <label>¿Cuánto fue?<input name="monto" enterkeyhint="next" type="number" min="0.01" step="0.01" inputmode="decimal" placeholder="0.00" required></label>
         <label>¿De qué fue?<select id="expenseSelect" name="idPeriodoGastoPersonal" required><option value="">Cargando gastos…</option></select><small id="expenseSelectHelp" class="field-hint">Los gastos están en orden alfabético.</small></label>
-        <div id="otherConceptField" hidden><label>Concepto<input id="conceptInput" name="concepto" maxlength="150" placeholder="Describe el otro gasto"></label></div>
+        <fieldset id="splitFields" class="payer-picker" hidden><legend>Distribuir el comprobante</legend>
+          <small>Indica cuánto pagaste en cada cuota. Se guardará una salida por cuota, con el mismo origen y referencia.</small>
+          <div id="splitRows"></div><strong id="splitBalance"></strong>
+        </fieldset>
+        <div id="otherConceptField" hidden><label>Concepto<input id="conceptInput" enterkeyhint="next" name="concepto" maxlength="150" placeholder="Ej. Luz y agua"></label></div>
         <p id="selectedConcept" class="selected-concept" hidden></p>
-        <fieldset class="payer-picker"><legend>¿Quién paga?</legend><div id="payerOptions" class="payer-options">
-          <label><input type="radio" name="origenPago" value="Caja" checked><span>Caja de ventas</span></label>
+        <fieldset class="payer-picker"><legend>¿De dónde salió el dinero?</legend><div id="payerOptions" class="payer-options">
+          <label><input type="radio" name="origenPago" value="Caja" required><span>Caja de ventas</span></label>
           <label><input type="radio" name="origenPago" value="Ganancia"><span>Ganancia en efectivo</span></label>
           <label><input type="radio" name="origenPago" value="Capital"><span>Capital en efectivo</span></label>
           <label id="bamOption" hidden><input type="radio" name="origenPago" value="BAM"><span>BAM · Ganancia</span></label>
@@ -26,10 +54,10 @@
         <label id="receiptField" hidden>Comprobante o referencia<input id="receiptInput" name="comprobante" maxlength="100" placeholder="Número de boleta o referencia bancaria"></label>
         <label>Fecha<input id="expenseDate" name="fecha" type="date" required></label>
         <p id="expenseHelp" class="helper-text expense-help">La salida de Caja de ventas se suma para reconstruir las ventas y queda descontada del fondo del gasto.</p>
-        <button id="saveExpense" class="button button-primary" type="submit">Revisar salida</button>
+        <button id="saveExpense" class="button button-primary" type="button">Revisar salida</button><button type="button" class="button button-quiet" id="cancelEdit" hidden>Descartar edición</button>
       </form></section>
       <section class="finance-card"><div class="section-heading"><div><p class="eyebrow">AUDITORÍA</p><h2>Últimas salidas</h2></div><button id="refreshButton" class="button button-quiet" type="button">Actualizar</button></div><div id="movementList" class="closing-audit-list"></div></section>
-      <dialog id="confirmDialog" class="expense-confirm-dialog"><form method="dialog"><p class="eyebrow">REVISA ANTES DE GUARDAR</p><h2>Confirmar salida</h2><dl><div><dt>Monto</dt><dd id="confirmAmount"></dd></div><div><dt>Qué fue</dt><dd id="confirmExpense"></dd></div><div><dt>Quién paga</dt><dd id="confirmPayer"></dd></div><div id="confirmReceiptRow" hidden><dt>Comprobante</dt><dd id="confirmReceipt"></dd></div></dl><p id="confirmEffect" class="helper-text"></p><div class="dialog-actions"><button id="cancelExpense" class="button button-quiet" type="button">Volver</button><button id="confirmExpenseSave" class="button button-primary" type="button">Confirmar salida</button></div></form></dialog>
+      <dialog id="confirmDialog" class="expense-confirm-dialog"><form method="dialog"><p class="eyebrow">REVISA ANTES DE GUARDAR</p><h2 id="confirmTitle">Confirmar salida</h2><dl><div><dt>Monto</dt><dd id="confirmAmount"></dd></div><div><dt>Qué fue</dt><dd id="confirmExpense"></dd></div><div><dt>Quién paga</dt><dd id="confirmPayer"></dd></div><div id="confirmReceiptRow" hidden><dt>Comprobante</dt><dd id="confirmReceipt"></dd></div></dl><p id="confirmEffect" class="helper-text"></p><p id="saveError" role="alert" class="form-message"></p><div class="dialog-actions"><button id="cancelExpense" class="button button-quiet" type="button">Volver</button><button id="confirmExpenseSave" class="button button-primary" type="button">Confirmar salida</button></div></form></dialog>
     </section>
   </main><script src="js/file-transfer.js" defer></script>
 </body></html>

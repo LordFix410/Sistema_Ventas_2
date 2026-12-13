@@ -159,30 +159,52 @@ namespace CapaPresentacion.Utilidades
 
         public static void MostrarVistaPrevia(IWin32Window owner, string rutaRelativa, string titulo)
         {
-            using (Image imagen = CargarCompleta(rutaRelativa))
+            var imagen = CargarCompleta(rutaRelativa);
+            if (imagen == null)
             {
-                if (imagen == null)
-                {
-                    MessageBox.Show(owner, "No se pudo descargar la foto desde el servidor. Verifica que el servicio web esté activo.",
-                        "Fotografía de producto", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                    return;
-                }
-                using (var ventana = new Form())
-                using (var cuadro = new PictureBox())
-                {
-                    IconoAplicacion.Aplicar(ventana);
-                    ventana.Text = titulo ?? "Fotografía del producto";
-                    ventana.StartPosition = FormStartPosition.CenterParent;
-                    ventana.Size = new Size(640, 600);
-                    ventana.MinimumSize = new Size(420, 360);
-                    cuadro.Dock = DockStyle.Fill;
-                    cuadro.SizeMode = PictureBoxSizeMode.Zoom;
-                    cuadro.BackColor = Color.White;
-                    cuadro.Image = new Bitmap(imagen);
-                    ventana.Controls.Add(cuadro);
-                    ventana.ShowDialog(owner);
-                }
+                MessageBox.Show(owner, "No se pudo descargar la foto desde el servidor. Verifica que el servicio web esté activo.",
+                    "Fotografía de producto", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
             }
+
+            // La lista sigue activa para poder pulsar otra miniatura directamente.
+            var area = Screen.FromHandle(owner.Handle).WorkingArea;
+            var ventana = new Form
+            {
+                Text = titulo ?? "Fotografía del producto",
+                StartPosition = FormStartPosition.Manual,
+                Size = new Size(Math.Min(720, area.Width * 2 / 3), Math.Min(720, area.Height * 9 / 10)),
+                ShowInTaskbar = false,
+                KeyPreview = true,
+                MinimizeBox = false,
+                MaximizeBox = false
+            };
+            ventana.Location = new Point(area.Left + (area.Width - ventana.Width) / 2,
+                area.Top + (area.Height - ventana.Height) / 2);
+            ventana.Disposed += (s, e) => imagen.Dispose();
+            IconoAplicacion.Aplicar(ventana);
+            ventana.Controls.Add(new PictureBox
+            {
+                Dock = DockStyle.Fill,
+                SizeMode = PictureBoxSizeMode.Zoom,
+                BackColor = Color.White,
+                Image = imagen
+            });
+            ventana.KeyDown += (s, e) =>
+            {
+                if (e.KeyCode == Keys.Escape) ventana.Close();
+            };
+            // Evitar destruir el identificador durante el cambio de ventana activa.
+            ventana.Deactivate += (s, e) =>
+            {
+                if (!ventana.IsHandleCreated || ventana.Disposing || ventana.IsDisposed) return;
+                ventana.BeginInvoke(new Action(() =>
+                {
+                    if (!ventana.IsDisposed && !ventana.Disposing && !ventana.ContainsFocus)
+                        ventana.Close();
+                }));
+            };
+            ventana.Show((owner as Control)?.FindForm() ?? owner);
         }
 
         public static Image CargarCompleta(string rutaRelativa)

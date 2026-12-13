@@ -38,6 +38,7 @@ namespace CapaPresentacion
             dgvData.ColumnHeadersDefaultCellStyle.Font = new Font("Segoe UI", 10F, FontStyle.Bold);
             btnCrearProducto.Text = "Crear producto";
             btnCrearProducto.Width = 164;
+            iconButton1.Width = Math.Max(160, iconButton1.PreferredSize.Width + 12);
             btnCrearProducto.BackColor = Color.FromArgb(31, 111, 168);
             btnCrearProducto.ForeColor = Color.White;
             btnCrearProducto.IconColor = Color.White;
@@ -54,8 +55,12 @@ namespace CapaPresentacion
         private void AjustarDisenoAdaptable()
         {
             if (IsDisposed || dgvData == null) return;
-            // Respeta las coordenadas del diseñador; solo adapta el tamaño al formulario.
             label10.Width = Math.Max(250, ClientSize.Width - label10.Left - MargenDerechoContenido);
+            ExperienciaUsuario.AlinearBusqueda(label10, label11, cboBuscar, txtBusqueda, btnBuscar,
+                btnCancelar, btnCrearProducto, iconButton1);
+            checkBox1.Location = btnCancelar.Top > label10.Top + 10
+                ? new Point(label10.Left + label10.PreferredWidth + 20, label10.Top + 5)
+                : new Point(label10.Left + 12, label10.Top + 52);
             dgvData.Width = Math.Max(250, ClientSize.Width - dgvData.Left - MargenDerechoContenido);
             dgvData.Height = Math.Max(180, ClientSize.Height - dgvData.Top - MargenInferiorContenido);
         }
@@ -361,7 +366,7 @@ namespace CapaPresentacion
 
         private void dgvData_CellDoubleClick(object sender, DataGridViewCellEventArgs e)
         {
-            if (e.RowIndex < 0) return;
+            if (e.RowIndex < 0 || (e.ColumnIndex >= 0 && dgvData.Columns[e.ColumnIndex].Name == "Foto")) return;
             Producto producto = dgvData.Rows[e.RowIndex].Tag as Producto;
             if (producto != null) AbrirModalDatosProducto(producto);
         }

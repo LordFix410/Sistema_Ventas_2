@@ -60,6 +60,9 @@ namespace CapaPresentacion
             btnGuardarBorrador.Click += (s, e) => GuardarBorrador();
             btnCargarBorrador.Click += (s, e) => CargarBorrador();
             ExperienciaUsuario.Aplicar(this, txtCodigoProducto, txtCodigoProducto, txtNuevoDocumento, txtRazonSocial);
+            btnEliminar.DefaultCellStyle.BackColor = System.Drawing.Color.Empty;
+            btnEliminar.DefaultCellStyle.SelectionBackColor = System.Drawing.Color.Empty;
+            btnEliminar.ToolTipText = "Quitar este producto de la compra";
             if (dataGridView1.Columns.Contains("Porcentaje"))
                 dataGridView1.Columns["Porcentaje"].DefaultCellStyle.Format = "P2";
         }
@@ -472,12 +475,18 @@ namespace CapaPresentacion
             Producto producto;
             try
             {
-                producto = new CN_Producto().BuscarPorCodigo(codigo);
+                producto = codigo.Length > 50 ? null : new CN_Producto().BuscarPorCodigo(codigo);
             }
             catch (Exception ex)
             {
                 CapaPresentacion.DialogoSistema.Show(ex.Message + Environment.NewLine + ex.InnerException?.Message,
                     "No se pudieron cargar productos", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return;
+            }
+
+            if (producto == null && codigo.Any(char.IsWhiteSpace))
+            {
+                MostrarBuscadorProducto(codigo);
                 return;
             }
 
@@ -550,8 +559,14 @@ namespace CapaPresentacion
 
         private void btnBuscarProducto_Click(object sender, EventArgs e)
         {
+            MostrarBuscadorProducto(null);
+        }
+
+        private void MostrarBuscadorProducto(string busquedaInicial)
+        {
             using (var modal = new mdProducto(false, false, true))
             {
+                modal.BusquedaInicial = busquedaInicial;
                 var result = modal.ShowDialog();
 
                 if (result == DialogResult.OK)
@@ -1146,17 +1161,9 @@ namespace CapaPresentacion
                 return;
             }
 
-            if (dataGridView1.Columns[e.ColumnIndex].Name == "btnEliminar")
+            if (e.ColumnIndex >= 0 && dataGridView1.Columns[e.ColumnIndex].Name == "btnEliminar")
             {
-                e.Paint(e.CellBounds, DataGridViewPaintParts.All);
-
-                var w = Properties.Resources.Check.Width;
-                var h = Properties.Resources.Check.Height;
-                var x = e.CellBounds.Left + (e.CellBounds.Width - w) / 2;
-                var y = e.CellBounds.Top + (e.CellBounds.Height - h) / 2;
-
-                e.Graphics.DrawImage(Properties.Resources.Check, new Rectangle(x, y, w, h));
-                e.Handled = true;
+                ExperienciaUsuario.PintarSeleccion(e);
             }
         }
 

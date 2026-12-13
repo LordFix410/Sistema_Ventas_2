@@ -13,7 +13,7 @@ namespace ImagenPDF.Controllers
 {
     [ApiController]
     [Route("api/finanzas/operaciones")]
-    public sealed class FinanzasOperativasController : ControllerBase
+    public sealed partial class FinanzasOperativasController : ControllerBase
     {
         private const decimal MaxAmount = 999999999.99m;
         private readonly IConfiguration _configuration;
@@ -33,32 +33,14 @@ namespace ImagenPDF.Controllers
             {
                 await using var connection = new SqlConnection(ConnectionString); await connection.OpenAsync();
                 var response = new DepositDataResponse();
-                await using (var command = new SqlCommand(@"
-DECLARE @corteId int=(SELECT MAX(IdConciliacion) FROM dbo.FIN_CONCILIACION),@corte datetime2(0);
-SELECT @corte=FechaRegistro FROM dbo.FIN_CONCILIACION WHERE IdConciliacion=@corteId;
-SELECT b.IdBanco,b.Nombre,b.SaldoInicial,b.SaldoCapitalInicial,b.SaldoGananciaInicial,
-  cap.Capital+gan.Ganancia Saldo,cap.Capital,gan.Ganancia
-FROM dbo.FIN_BANCO_TEMPORAL b
-OUTER APPLY(SELECT COALESCE((SELECT TOP(1) d.SaldoReal FROM dbo.FIN_CONCILIACION_DETALLE d WHERE d.IdConciliacion=@corteId AND d.IdBanco=b.IdBanco AND d.Fondo='Capital'),b.SaldoCapitalInicial)
- +ISNULL((SELECT SUM(x.CapitalDepositado) FROM dbo.FIN_DEPOSITO_LOTE_CIERRE x JOIN dbo.FIN_DEPOSITO_LOTE l ON l.IdLote=x.IdLote WHERE l.IdBanco=b.IdBanco AND l.Anulado=0 AND (@corte IS NULL OR l.FechaRegistro>@corte)),0)
- +ISNULL((SELECT SUM(r.CapitalAcreditado) FROM dbo.FIN_CIERRE_VENTA_BANCO r WHERE r.IdBanco=b.IdBanco AND r.AfectaSaldo=1 AND (@corte IS NULL OR r.FechaRegistro>@corte)),0)
- -ISNULL((SELECT SUM(Monto) FROM dbo.FIN_TRANSFERENCIA_BANCARIA WHERE IdBancoOrigen=b.IdBanco AND Fondo='Capital' AND AfectaSaldo=1 AND (@corte IS NULL OR FechaRegistro>@corte)),0)
- +ISNULL((SELECT SUM(Monto) FROM dbo.FIN_TRANSFERENCIA_BANCARIA WHERE IdBancoDestino=b.IdBanco AND Fondo='Capital' AND AfectaSaldo=1 AND (@corte IS NULL OR FechaRegistro>@corte)),0)
- -ISNULL((SELECT SUM(Monto) FROM dbo.FIN_MOVIMIENTO WHERE IdBanco=b.IdBanco AND Anulado=0 AND CuentaOrigen IN ('Capital','Caja') AND (@corte IS NULL OR FechaRegistro>@corte)),0)
- -ISNULL((SELECT SUM(Monto) FROM dbo.PAGO_GASTO_PERSONAL WHERE IdBanco=b.IdBanco AND Anulado=0 AND CuentaOrigen='Capital' AND (@corte IS NULL OR FechaRegistro>@corte)),0) Capital) cap
-OUTER APPLY(SELECT COALESCE((SELECT TOP(1) d.SaldoReal FROM dbo.FIN_CONCILIACION_DETALLE d WHERE d.IdConciliacion=@corteId AND d.IdBanco=b.IdBanco AND d.Fondo='Ganancia'),b.SaldoGananciaInicial)
- +ISNULL((SELECT SUM(x.GananciaDepositada) FROM dbo.FIN_DEPOSITO_LOTE_CIERRE x JOIN dbo.FIN_DEPOSITO_LOTE l ON l.IdLote=x.IdLote WHERE l.IdBanco=b.IdBanco AND l.Anulado=0 AND (@corte IS NULL OR l.FechaRegistro>@corte)),0)
- +ISNULL((SELECT SUM(r.GananciaAcreditada) FROM dbo.FIN_CIERRE_VENTA_BANCO r WHERE r.IdBanco=b.IdBanco AND r.AfectaSaldo=1 AND (@corte IS NULL OR r.FechaRegistro>@corte)),0)
- -ISNULL((SELECT SUM(Monto) FROM dbo.FIN_TRANSFERENCIA_BANCARIA WHERE IdBancoOrigen=b.IdBanco AND Fondo IN ('Ganancia','Personal') AND AfectaSaldo=1 AND (@corte IS NULL OR FechaRegistro>@corte)),0)
- +ISNULL((SELECT SUM(Monto) FROM dbo.FIN_TRANSFERENCIA_BANCARIA WHERE IdBancoDestino=b.IdBanco AND Fondo IN ('Ganancia','Personal') AND AfectaSaldo=1 AND (@corte IS NULL OR FechaRegistro>@corte)),0)
- -ISNULL((SELECT SUM(Monto) FROM dbo.FIN_MOVIMIENTO WHERE IdBanco=b.IdBanco AND Anulado=0 AND CuentaOrigen='Personal' AND (@corte IS NULL OR FechaRegistro>@corte)),0)
- -ISNULL((SELECT SUM(Monto) FROM dbo.PAGO_GASTO_PERSONAL WHERE IdBanco=b.IdBanco AND Anulado=0 AND CuentaOrigen='Personal' AND (@corte IS NULL OR FechaRegistro>@corte)),0) Ganancia) gan
-WHERE b.Activo=1 ORDER BY b.Nombre;", connection))
+                await using (var command = new SqlCommand(FondosBancarios.Consulta + @"
+SELECT IdBanco,Nombre,SaldoInicial,SaldoCapitalInicial,SaldoGananciaInicial,
+       Capital+Ganancia,Capital,Ganancia,AjusteCapital FROM Fondos ORDER BY Nombre;", connection))
                 await using (var reader = await command.ExecuteReaderAsync())
                     while (await reader.ReadAsync())
                     {
                         response.Bancos.Add(new BankItem { Id = reader.GetInt32(0), Nombre = reader.GetString(1), SaldoInicial = reader.GetDecimal(2), SaldoCapitalInicial = reader.GetDecimal(3), SaldoGananciaInicial = reader.GetDecimal(4), Saldo = reader.GetDecimal(5) });
-                        response.FondosBanco.Add(new BankFundItem { IdBanco = reader.GetInt32(0), Banco = reader.GetString(1), Capital = reader.GetDecimal(6), Ganancia = reader.GetDecimal(7) });
+                        response.FondosBanco.Add(new BankFundItem { IdBanco = reader.GetInt32(0), Banco = reader.GetString(1), Capital = reader.GetDecimal(6), Ganancia = reader.GetDecimal(7), AjusteCapital = reader.GetDecimal(8) });
                     }
 
                 await using (var command = new SqlCommand(@"
@@ -89,7 +71,7 @@ ORDER BY c.FechaCierre,c.IdCierreTemporal;", connection))
             {
                 await using var connection = new SqlConnection(ConnectionString);
                 await connection.OpenAsync();
-                await EnsureCurrentPersonalPeriods(connection);
+                await PeriodosGasto.Generar(connection);
                 var expenses = new List<object>();
                 await using (var command = new SqlCommand(@"
 SELECT g.IdGastoPersonal,g.Nombre,p.IdPeriodoGastoPersonal,
@@ -97,34 +79,12 @@ SELECT g.IdGastoPersonal,g.Nombre,p.IdPeriodoGastoPersonal,
 FROM dbo.GASTO_PERSONAL g
 LEFT JOIN dbo.GASTO_PERSONAL_PERIODO p ON p.IdGastoPersonal=g.IdGastoPersonal AND p.Anio=YEAR(GETDATE()) AND p.Mes=MONTH(GETDATE())
 LEFT JOIN (SELECT IdPeriodoGastoPersonal,SUM(Monto) Pagado FROM dbo.PAGO_GASTO_PERSONAL WHERE Anulado=0 GROUP BY IdPeriodoGastoPersonal) x ON x.IdPeriodoGastoPersonal=p.IdPeriodoGastoPersonal
-WHERE g.Activo=1 ORDER BY g.Nombre;", connection))
+WHERE p.MontoProgramado>0 OR (g.Activo=1 AND p.MontoProgramado=0 AND g.MontoMensual=0) ORDER BY g.Nombre;", connection))
                 await using (var reader = await command.ExecuteReaderAsync())
                     while (await reader.ReadAsync()) expenses.Add(new { id = reader.GetInt32(0), nombre = reader.GetString(1), idPeriodo = reader.IsDBNull(2) ? 0 : reader.GetInt32(2), saldo = reader.GetDecimal(3) });
 
                 var banks = new List<object>();
-                await using (var command = new SqlCommand(@"
-SELECT b.IdBanco,b.Nombre,f.Cuenta,
- CAST(CASE WHEN f.Cuenta='Capital' THEN b.SaldoCapitalInicial
-   +ISNULL((SELECT SUM(x.CapitalDepositado) FROM dbo.FIN_DEPOSITO_LOTE_CIERRE x JOIN dbo.FIN_DEPOSITO_LOTE l ON l.IdLote=x.IdLote WHERE l.IdBanco=b.IdBanco AND l.Anulado=0),0)
-   +ISNULL((SELECT SUM(r.CapitalAcreditado) FROM dbo.FIN_CIERRE_VENTA_BANCO r WHERE r.IdBanco=b.IdBanco AND r.AfectaSaldo=1),0)
-   -ISNULL((SELECT SUM(t.Monto) FROM dbo.FIN_TRANSFERENCIA_BANCARIA t WHERE t.IdBancoOrigen=b.IdBanco AND t.Fondo='Capital' AND t.AfectaSaldo=1),0)
-   +ISNULL((SELECT SUM(t.Monto) FROM dbo.FIN_TRANSFERENCIA_BANCARIA t WHERE t.IdBancoDestino=b.IdBanco AND t.Fondo='Capital' AND t.AfectaSaldo=1),0)
-   -ISNULL((SELECT SUM(m.Monto) FROM dbo.FIN_MOVIMIENTO m WHERE m.IdBanco=b.IdBanco AND m.Anulado=0 AND m.CuentaOrigen='Capital'),0)
-   -ISNULL((SELECT SUM(p.Monto) FROM dbo.PAGO_GASTO_PERSONAL p WHERE p.IdBanco=b.IdBanco AND p.Anulado=0 AND p.CuentaOrigen='Capital'),0)
-   +ISNULL((SELECT SUM(d.Ajuste) FROM dbo.FIN_CONCILIACION_DETALLE d WHERE d.IdBanco=b.IdBanco AND d.Fondo='Capital'),0)
- ELSE b.SaldoGananciaInicial
-   +ISNULL((SELECT SUM(x.GananciaDepositada) FROM dbo.FIN_DEPOSITO_LOTE_CIERRE x JOIN dbo.FIN_DEPOSITO_LOTE l ON l.IdLote=x.IdLote WHERE l.IdBanco=b.IdBanco AND l.Anulado=0),0)
-   +ISNULL((SELECT SUM(r.GananciaAcreditada) FROM dbo.FIN_CIERRE_VENTA_BANCO r WHERE r.IdBanco=b.IdBanco AND r.AfectaSaldo=1),0)
-   -ISNULL((SELECT SUM(t.Monto) FROM dbo.FIN_TRANSFERENCIA_BANCARIA t WHERE t.IdBancoOrigen=b.IdBanco AND t.Fondo IN ('Personal','Ganancia') AND t.AfectaSaldo=1),0)
-   +ISNULL((SELECT SUM(t.Monto) FROM dbo.FIN_TRANSFERENCIA_BANCARIA t WHERE t.IdBancoDestino=b.IdBanco AND t.Fondo IN ('Personal','Ganancia') AND t.AfectaSaldo=1),0)
-   -ISNULL((SELECT SUM(m.Monto) FROM dbo.FIN_MOVIMIENTO m WHERE m.IdBanco=b.IdBanco AND m.Anulado=0 AND m.CuentaOrigen='Personal'),0)
-   -ISNULL((SELECT SUM(p.Monto) FROM dbo.PAGO_GASTO_PERSONAL p WHERE p.IdBanco=b.IdBanco AND p.Anulado=0 AND p.CuentaOrigen='Personal'),0)
-   +ISNULL((SELECT SUM(d.Ajuste) FROM dbo.FIN_CONCILIACION_DETALLE d WHERE d.IdBanco=b.IdBanco AND d.Fondo='Ganancia'),0)
- END AS decimal(12,2)) Disponible
-FROM dbo.FIN_BANCO_TEMPORAL b
-CROSS APPLY (VALUES(CASE WHEN UPPER(b.Nombre) LIKE '%BANRURAL%' THEN 'Capital' ELSE 'Ganancia' END)) f(Cuenta)
-WHERE b.Activo=1 AND (UPPER(b.Nombre) LIKE '%BANRURAL%' OR UPPER(b.Nombre) LIKE '%BAM%')
-ORDER BY CASE WHEN f.Cuenta='Ganancia' THEN 0 ELSE 1 END;", connection))
+                await using (var command = new SqlCommand(FondosBancarios.Disponibles, connection))
                 await using (var reader = await command.ExecuteReaderAsync())
                     while (await reader.ReadAsync()) banks.Add(new { id = reader.GetInt32(0), nombre = reader.GetString(1), fondo = reader.GetString(2), disponible = reader.GetDecimal(3) });
                 return Ok(new { gastos = expenses, bancos = banks });
@@ -217,22 +177,11 @@ SELECT @lote,@totalDeposito,@netoCapital,@netoGanancia,@ventas,@capital,@gananci
                 try
                 {
                     await using var command = new SqlCommand(@"
-DECLARE @disponible decimal(12,2),@origen int,@destino int,@corteId int=(SELECT MAX(IdConciliacion) FROM dbo.FIN_CONCILIACION),@corte datetime2(0);
-SELECT @corte=FechaRegistro FROM dbo.FIN_CONCILIACION WHERE IdConciliacion=@corteId;
-SELECT @origen=COUNT(*) FROM dbo.FIN_BANCO_TEMPORAL WITH(UPDLOCK,HOLDLOCK) WHERE IdBanco=@origenId AND Activo=1;
-SELECT @destino=COUNT(*) FROM dbo.FIN_BANCO_TEMPORAL WITH(UPDLOCK,HOLDLOCK) WHERE IdBanco=@destinoId AND Activo=1;
-IF @origen<>1 OR @destino<>1 THROW 51044,'No se encontró uno de los bancos.',1;
-SELECT @disponible=COALESCE((SELECT TOP(1) d.SaldoReal FROM dbo.FIN_CONCILIACION_DETALLE d WHERE d.IdConciliacion=@corteId AND d.IdBanco=b.IdBanco AND d.Fondo=CASE WHEN @fondo='Personal' THEN 'Ganancia' ELSE @fondo END),CASE WHEN @fondo='Capital' THEN b.SaldoCapitalInicial ELSE b.SaldoGananciaInicial END) FROM dbo.FIN_BANCO_TEMPORAL b WITH(UPDLOCK,HOLDLOCK) WHERE b.IdBanco=@origenId;
-SELECT @disponible=@disponible+ISNULL(SUM(x.FondoMonto),0) FROM (
- SELECT CASE WHEN @fondo='Capital' THEN c.CapitalDepositado ELSE c.GananciaDepositada END FondoMonto
- FROM dbo.FIN_DEPOSITO_LOTE_CIERRE c JOIN dbo.FIN_DEPOSITO_LOTE l ON l.IdLote=c.IdLote WHERE l.IdBanco=@origenId AND l.Anulado=0 AND (@corte IS NULL OR l.FechaRegistro>@corte)
-) x;
-SELECT @disponible=@disponible+ISNULL(SUM(CASE WHEN @fondo='Capital' THEN r.CapitalAcreditado ELSE r.GananciaAcreditada END),0)
-FROM dbo.FIN_CIERRE_VENTA_BANCO r WHERE r.IdBanco=@origenId AND r.AfectaSaldo=1 AND (@corte IS NULL OR r.FechaRegistro>@corte);
-SELECT @disponible=@disponible-ISNULL(SUM(Monto),0) FROM dbo.FIN_TRANSFERENCIA_BANCARIA WHERE IdBancoOrigen=@origenId AND Fondo=@fondo AND AfectaSaldo=1 AND (@corte IS NULL OR FechaRegistro>@corte);
- SELECT @disponible=@disponible+ISNULL(SUM(Monto),0) FROM dbo.FIN_TRANSFERENCIA_BANCARIA WHERE IdBancoDestino=@origenId AND Fondo=@fondo AND AfectaSaldo=1 AND (@corte IS NULL OR FechaRegistro>@corte);
- SELECT @disponible=@disponible-ISNULL(SUM(Monto),0) FROM dbo.FIN_MOVIMIENTO WHERE IdBanco=@origenId AND Anulado=0 AND CuentaOrigen=@fondo AND (@corte IS NULL OR FechaRegistro>@corte);
- SELECT @disponible=@disponible-ISNULL(SUM(Monto),0) FROM dbo.PAGO_GASTO_PERSONAL WHERE IdBanco=@origenId AND Anulado=0 AND CuentaOrigen=@fondo AND (@corte IS NULL OR FechaRegistro>@corte);
+DECLARE @disponible decimal(18,2);
+IF (SELECT COUNT(*) FROM dbo.FIN_BANCO_TEMPORAL WITH(UPDLOCK,HOLDLOCK)
+    WHERE IdBanco IN (@origenId,@destinoId) AND Activo=1)<>2 THROW 51044,'No se encontró uno de los bancos.',1;
+" + FondosBancarios.Consulta + @"
+SELECT @disponible=CASE WHEN @fondo='Capital' THEN Capital ELSE Ganancia END FROM Fondos WHERE IdBanco=@origenId;
 IF @afectaSaldo=1 AND @monto>@disponible THROW 51045,'El monto supera el fondo disponible en el banco de origen.',1;
 IF EXISTS(SELECT 1 FROM dbo.FIN_TRANSFERENCIA_BANCARIA WITH(UPDLOCK,HOLDLOCK) WHERE IdBancoOrigen=@origenId AND IdBancoDestino=@destinoId AND Fondo=@fondo AND Monto=@monto AND Comprobante=@comprobante)
     THROW 51046,'Esta transferencia ya está registrada con esos bancos, fondo, monto y comprobante.',1;
@@ -271,7 +220,11 @@ IF EXISTS(SELECT 1 FROM dbo.FIN_TRANSFERENCIA_BANCARIA WITH(UPDLOCK,HOLDLOCK) WH
  OR EXISTS(SELECT 1 FROM dbo.FIN_MOVIMIENTO WITH(UPDLOCK,HOLDLOCK) WHERE IdBanco=@banco AND Anulado=0)
  OR EXISTS(SELECT 1 FROM dbo.PAGO_GASTO_PERSONAL WITH(UPDLOCK,HOLDLOCK) WHERE IdBanco=@banco AND Anulado=0)
  THROW 51049,'El banco ya tiene movimientos relacionados. Registra el movimiento compensatorio en vez de anular la boleta.',1;
-UPDATE dbo.FIN_DEPOSITO_LOTE SET Anulado=1,MotivoAnulacion=@motivo,UsuarioAnulacion=@usuario,FechaAnulacion=SYSDATETIME() WHERE IdLote=@id;", connection, (SqlTransaction)transaction);
+UPDATE dbo.FIN_DEPOSITO_LOTE SET Anulado=1,MotivoAnulacion=@motivo,UsuarioAnulacion=@usuario,FechaAnulacion=SYSDATETIME() WHERE IdLote=@id;
+DECLARE @deficit int;
+" + FondosBancarios.Consulta + @"
+SELECT @deficit=COUNT(*) FROM Fondos WHERE Banco IS NOT NULL AND (Capital<0 OR Ganancia<0);
+IF @deficit>0 THROW 51049,'La anulación dejaría un fondo bancario negativo. Revisa las salidas que usaron la compensación.',1;", connection, (SqlTransaction)transaction);
                     command.Parameters.Add("@id", SqlDbType.Int).Value = id; command.Parameters.Add("@motivo", SqlDbType.VarChar, 250).Value = reason; command.Parameters.Add("@usuario", SqlDbType.Int).Value = UserId.Value;
                     await command.ExecuteNonQueryAsync(); await transaction.CommitAsync(); return Ok(new { mensaje = "Depósito anulado con motivo; sus cierres quedan disponibles nuevamente." });
                 }
@@ -322,15 +275,6 @@ SELECT TOP(30) Id,Fecha,Tipo,Concepto,Monto,Banco,Detalle,Responsable,Anulado,Co
             catch (SqlException ex) { _logger.LogError(ex, "No se pudo cargar auditoría de depósitos."); return StatusCode(503, new { mensaje = "No se pudo cargar el historial." }); }
         }
 
-        private static async Task EnsureCurrentPersonalPeriods(SqlConnection connection)
-        {
-            await using var command = new SqlCommand(@"
-INSERT dbo.GASTO_PERSONAL_PERIODO(IdGastoPersonal,Anio,Mes,MontoProgramado,FechaVencimiento)
-SELECT g.IdGastoPersonal,YEAR(GETDATE()),MONTH(GETDATE()),g.MontoMensual,
- CASE WHEN g.DiaVencimiento IS NULL THEN NULL ELSE DATEFROMPARTS(YEAR(GETDATE()),MONTH(GETDATE()),CASE WHEN g.DiaVencimiento>DAY(EOMONTH(GETDATE())) THEN DAY(EOMONTH(GETDATE())) ELSE g.DiaVencimiento END) END
-FROM dbo.GASTO_PERSONAL g WHERE g.Activo=1 AND NOT EXISTS(SELECT 1 FROM dbo.GASTO_PERSONAL_PERIODO p WHERE p.IdGastoPersonal=g.IdGastoPersonal AND p.Anio=YEAR(GETDATE()) AND p.Mes=MONTH(GETDATE()));", connection);
-            await command.ExecuteNonQueryAsync();
-        }
 
         private static string? NormalizeFund(string? value) => (value ?? "").Trim() switch { "Ganancia" or "Personal" => "Personal", "Capital" => "Capital", _ => null };
         private static void AddMoney(SqlCommand command, string name, decimal value) { var p = command.Parameters.Add(name, SqlDbType.Decimal); p.Precision = 12; p.Scale = 2; p.Value = value; }
@@ -341,6 +285,6 @@ FROM dbo.GASTO_PERSONAL g WHERE g.Activo=1 AND NOT EXISTS(SELECT 1 FROM dbo.GAST
         public sealed class DepositDataResponse { public List<BankItem> Bancos { get; } = new List<BankItem>(); public List<ClosingItem> Cierres { get; } = new List<ClosingItem>(); public List<BankFundItem> FondosBanco { get; } = new List<BankFundItem>(); }
         public sealed class BankItem { public int Id { get; set; } public string Nombre { get; set; } = ""; public decimal SaldoInicial { get; set; } public decimal SaldoCapitalInicial { get; set; } public decimal SaldoGananciaInicial { get; set; } public decimal Saldo { get; set; } }
         public sealed class ClosingItem { public int Id { get; set; } public string Fecha { get; set; } = ""; public decimal Ventas { get; set; } public decimal Capital { get; set; } public decimal Ganancia { get; set; } public decimal CapitalNeto { get; set; } public decimal GananciaNeta { get; set; } public decimal SalidasCapital { get; set; } public decimal SalidasGanancia { get; set; } public string Responsable { get; set; } = ""; }
-        public sealed class BankFundItem { public int IdBanco { get; set; } public string Banco { get; set; } = ""; public decimal Capital { get; set; } public decimal Ganancia { get; set; } }
+        public sealed class BankFundItem { public decimal AjusteCapital { get; set; } public int IdBanco { get; set; } public string Banco { get; set; } = ""; public decimal Capital { get; set; } public decimal Ganancia { get; set; } }
     }
 }

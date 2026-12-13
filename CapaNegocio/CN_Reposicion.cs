@@ -14,6 +14,7 @@ namespace CapaNegocio
         public DataTable ListarProveedores() { return datos.ListarProveedores(); }
         public DataTable ProveedoresDePerfil(int id) { return datos.ProveedoresDePerfil(id); }
         public DataTable ListarProductos() { return datos.ListarProductos(); }
+        public DataTable AnalisisInventario() { return datos.AnalisisInventario(); }
         public DataTable Reporte() { return datos.Reporte(); }
         public int GuardarGrupo(int? id, string nombre, int minimo, int maximo)
         { return datos.GuardarGrupo(id, nombre, minimo, maximo); }

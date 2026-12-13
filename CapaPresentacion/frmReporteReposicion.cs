@@ -19,6 +19,11 @@ namespace CapaPresentacion
             CapaPresentacion.Utilidades.ExperienciaUsuario.Aplicar(this, cboProveedorCotizacion);
             cboProveedorCotizacion.DropDownStyle = ComboBoxStyle.DropDownList;
             btnConsultarCotizacion.Click += (s, e) => CargarReporte();
+            var analisis = new Button { Text = "Analizar inventario", Left = btnExportarExcel.Left,
+                Top = btnExportarExcel.Bottom + 12, Size = btnExportarExcel.Size, Cursor = Cursors.Hand };
+            analisis.Click += (s, e) => MostrarAnalisis();
+            Controls.Add(analisis);
+            analisis.BringToFront();
             btnExportarExcel.Click += (s, e) => Exportar();
             Load += (s, e) => { try { CargarProveedores(); CargarReporte(); } catch (Exception ex) { Error(ex); } };
             cboProveedorCotizacion.SelectedIndexChanged += (s, e) => MostrarFiltrado();
@@ -27,6 +32,43 @@ namespace CapaPresentacion
             dgvCotizacion.ReadOnly = true; dgvCotizacion.AllowUserToAddRows = false; dgvCotizacion.RowHeadersVisible = false;
             dgvCotizacion.SelectionMode = DataGridViewSelectionMode.FullRowSelect;
             dgvCotizacion.Size = new System.Drawing.Size(Math.Max(240, ClientSize.Width - dgvCotizacion.Left - 20), Math.Max(150, ClientSize.Height - dgvCotizacion.Top - 20));
+        }
+
+        private void MostrarAnalisis()
+        {
+            try
+            {
+                var datos = negocio.AnalisisInventario();
+                using (var modal = new Form { Text = "Inventario · últimos 90 días", Width = 1100, Height = 650,
+                    StartPosition = FormStartPosition.CenterParent })
+                {
+                    var tabla = new DataGridView { Dock = DockStyle.Fill, ReadOnly = true, AllowUserToAddRows = false,
+                        RowHeadersVisible = false, AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.DisplayedCells,
+                        DataSource = datos };
+                    var resumen = new Label { Dock = DockStyle.Top, Height = 66, Padding = new Padding(10),
+                        Text = "Inversión a costo actual Q " + datos.AsEnumerable().Sum(f => f.Field<decimal>("Inversion")).ToString("N2") +
+                        "   ·   Ventas netas de devoluciones. Utilidad bruta en blanco si faltan costos o ventas.\r\n" +
+                        "Cobertura y reposición para 30 días según el promedio diario de 90 días por producto. No incluye pedidos en tránsito." };
+                    var filtro = new ComboBox { Dock = DockStyle.Top, DropDownStyle = ComboBoxStyle.DropDownList };
+                    filtro.Items.AddRange(new object[] { "Todos · más vendidos primero", "Sin movimientos en 90 días", "Reponer en los próximos 30 días" });
+                    filtro.SelectedIndexChanged += (sender, args) => datos.DefaultView.RowFilter =
+                        filtro.SelectedIndex == 1 ? "Inmovil='Sí' AND Stock>0" : filtro.SelectedIndex == 2 ? "Reponer>0" : "";
+                    filtro.SelectedIndex = 0;
+                    modal.Controls.Add(tabla);
+                    modal.Controls.Add(filtro);
+                    modal.Controls.Add(resumen);
+                    modal.Load += (sender, args) =>
+                    {
+                        tabla.Columns["Dias"].HeaderText = "Cobertura (días)";
+                        tabla.Columns["Inmovil"].HeaderText = "Sin movimiento";
+                        tabla.Columns["Inversion"].HeaderText = "Inversión";
+                        tabla.Columns["Utilidad"].HeaderText = "Utilidad bruta";
+                        tabla.Columns["Inversion"].DefaultCellStyle.Format = tabla.Columns["Utilidad"].DefaultCellStyle.Format = "Q #,##0.00";
+                    };
+                    modal.ShowDialog(this);
+                }
+            }
+            catch (Exception ex) { Error(ex); }
         }
 
         private void CargarProveedores()

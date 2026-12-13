@@ -21,6 +21,15 @@ go
 -- CREACIÓN DE TABLAS
 -- =============================================
 
+SET QUOTED_IDENTIFIER ON;
+SET ANSI_NULLS ON;
+SET ANSI_PADDING ON;
+SET ANSI_WARNINGS ON;
+SET ARITHABORT ON;
+SET CONCAT_NULL_YIELDS_NULL ON;
+SET NUMERIC_ROUNDABORT OFF;
+GO
+
 create table ROL(
 IdRol int primary key identity,
 Descripcion varchar(50),
@@ -271,6 +280,8 @@ CREATE TABLE GASTO_PERSONAL(
     IdGastoPersonal int primary key identity(1,1),
     Nombre varchar(100) not null,
     MontoMensual decimal(10,2) not null,
+    MesInicio date NULL,
+    MesFin date NULL,
     DiaVencimiento tinyint null,
     Activo bit not null constraint DF_GASTO_PERSONAL_Activo default (1),
     Observaciones varchar(250) null,
@@ -299,6 +310,7 @@ go
 -- Los pagos pueden ser parciales. El saldo pendiente se calculará como
 -- MontoProgramado menos la suma de los pagos asociados al período.
 CREATE TABLE PAGO_GASTO_PERSONAL(
+    Anulado bit NOT NULL DEFAULT(0),
     IdPagoGastoPersonal int primary key identity(1,1),
     IdPeriodoGastoPersonal int not null references GASTO_PERSONAL_PERIODO(IdPeriodoGastoPersonal),
     IdUsuario int null references USUARIO(IdUsuario),
@@ -352,6 +364,7 @@ CREATE TABLE FIN_CIERRE_CAJA(
 go
 
 CREATE TABLE FIN_MOVIMIENTO(
+    Anulado bit NOT NULL DEFAULT(0),
     IdMovimiento int primary key identity(1,1),
     Tipo varchar(20) not null,
     IdCompra int null references COMPRA(IdCompra),

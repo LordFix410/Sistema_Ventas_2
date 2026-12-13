@@ -12,9 +12,9 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <link rel="stylesheet" href="css/app.css?v=21">
-  <link rel="stylesheet" href="css/productos.css?v=16">
+  <link rel="stylesheet" href="css/productos.css?v=18">
   <script src="/js/pwa.js?v=1" defer></script>
-  <script src="js/productos.js?v=19" defer></script>
+  <script src="js/productos.js?v=24" defer></script>
 </head>
 <body class="products-page">
   <nav class="site-nav">
@@ -30,13 +30,34 @@
     </section>
     <section id="productApp" hidden>
       <nav class="product-tabs" aria-label="Administración del catálogo">
-        <button type="button" class="product-tab active" data-view="viewProduct">Crear producto</button>
+        <button type="button" class="product-tab active" data-view="viewProductList">Lista de productos</button>
+        <button type="button" class="product-tab" data-view="viewProduct">Crear producto</button>
         <button type="button" class="product-tab" data-view="viewCategories">Categorías</button>
         <button type="button" class="product-tab" data-view="viewProductGroups">Grupos de productos</button>
         <button type="button" class="product-tab" data-view="viewSupplierGroups">Grupos de proveedores</button>
       </nav>
       <p id="catalogMessage" class="catalog-status" role="status" aria-live="polite"></p>
-      <section id="viewProduct" class="workspace-view">
+      <section id="viewProductList" class="workspace-view">
+        <section class="product-panel manager-panel product-list-panel">
+          <div class="manager-heading"><h2>Productos registrados</h2><p>Busca por código, nombre, descripción o equivalencia. El stock solo se consulta aquí; los cambios de existencia se hacen desde compras.</p></div>
+          <form id="productSearchForm" class="product-search-form">
+            <label class="product-search-input">Buscar producto<input id="productSearch" type="search" maxlength="500" placeholder="Código, nombre o equivalencia" autocomplete="off"></label>
+            <label>Estado<select id="productStateFilter"><option value="todos">Todos</option><option value="activos">Activos</option><option value="inactivos">Inactivos</option></select></label>
+            <button class="button button-primary" type="submit">Buscar</button>
+            <button id="clearProductSearch" class="button button-quiet" type="button">Limpiar</button>
+          </form>
+          <div class="product-list-summary"><p id="productListMessage" role="status" aria-live="polite">Cargando productos…</p><button id="refreshProductList" class="button button-quiet button-small" type="button">Actualizar lista</button></div>
+          <div class="table-scroll product-table-scroll">
+            <table class="product-table">
+              <thead><tr><th>Foto</th><th>Código</th><th>Equivalencia</th><th>Producto</th><th>Categoría</th><th>Stock</th><th>Precio venta</th><th>Estado</th><th>Acción</th></tr></thead>
+              <tbody id="productRows"></tbody>
+            </table>
+            <p id="productListEmpty" class="product-list-empty" hidden>No se encontraron productos con esos datos.</p>
+          </div>
+          <div class="product-list-pagination"><button id="previousProductPage" class="button button-quiet" type="button">Anterior</button><span id="productPageLabel">Página 1</span><button id="nextProductPage" class="button button-quiet" type="button">Siguiente</button></div>
+        </section>
+      </section>
+      <section id="viewProduct" class="workspace-view" hidden>
       <section id="scannerPanel" class="product-panel scanner-panel" hidden><div class="scanner-title"><h2>Escanear código</h2><button id="closeScanner" class="scanner-close" type="button" aria-label="Cerrar cámara">×</button></div><div class="scanner-viewport"><video id="scannerVideo" playsinline muted></video><div class="scanner-frame" aria-hidden="true"></div><span class="scanner-hint">Apunta al código de barras</span></div><div id="scanCandidates" class="scan-candidates"></div><p id="scannerMessage" class="form-message" role="status"></p></section>
       <form id="productForm" class="product-grid">
         <section class="product-panel product-main">
@@ -48,6 +69,7 @@
             <div id="productPhotoControls" class="product-photo-controls" hidden>
               <img id="productPhotoPreview" alt="Vista previa de la foto del producto" hidden>
               <div class="photo-actions">
+                <button id="adjustExistingProductPhoto" class="button button-quiet" type="button" hidden>Ajustar foto actual</button>
                 <button id="startProductBackgroundRemoval" class="button button-primary" type="button" disabled>Quitar fondo</button>
                 <button id="reviewProductPhoto" class="button button-quiet" type="button" disabled>Revisar y ajustar</button>
                 <button id="removeProductPhoto" class="button button-quiet" type="button">Quitar foto</button>
@@ -63,21 +85,22 @@
           </section>
           <button id="scanButton" class="button button-primary scan-launch" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h3l1.5-2h7L17 7h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1Z"/><circle cx="12" cy="13" r="3.5"/></svg> 2. Escanear código de barras</button>
           <div class="field-grid">
-            <label class="span-2">Código de barras *<input id="codigo" name="codigo" maxlength="50" required autocomplete="off"></label>
-            <label class="span-2 description-field">Nombre *<textarea id="nombre" name="nombre" maxlength="500" rows="2" required aria-describedby="nameCount"></textarea><small id="nameCount" class="character-count">0/500</small></label>
-            <label class="span-2 description-field">Descripción<textarea name="descripcion" maxlength="500" rows="2" aria-describedby="descriptionCount"></textarea><small id="descriptionCount" class="character-count">0/500</small></label>
+            <label class="span-2">Código de barras *<input enterkeyhint="next" id="codigo" name="codigo" maxlength="50" required autocomplete="off" aria-describedby="codeStatus"><small id="codeStatus" role="status" aria-live="polite"></small></label>
+            <label class="span-2 description-field">Nombre *<textarea enterkeyhint="next" id="nombre" name="nombre" maxlength="500" rows="2" required aria-describedby="nameCount"></textarea><small id="nameCount" class="character-count">0/500</small></label>
+            <label class="span-2 description-field">Descripción<textarea enterkeyhint="next" name="descripcion" maxlength="500" rows="2" aria-describedby="descriptionCount"></textarea><small id="descriptionCount" class="character-count">0/500</small></label>
+            <label class="span-2">Equivalencia / código del proveedor<input enterkeyhint="next" id="equivalencia" name="equivalencia" maxlength="500" autocomplete="off" placeholder="Opcional"></label>
             <label>Categoría *<div class="input-action"><select id="categoria" name="idCategoria" required></select><button id="addCategoryButton" class="button button-add" type="button" aria-label="Crear categoría" title="Crear categoría">＋</button></div></label>
             <label>Grupo de proveedores<select id="supplierGroup" name="idGrupoProveedor"><option value="">Sin grupo</option></select></label>
           </div>
-          <div class="price-grid"><label>Precio de compra (Q)<input id="precioCompra" name="precioCompra" type="number" min="0" step="0.01" value="0"><small>Dejalo en 0 si aún no conocés el costo.</small></label><label>Precio de venta (Q)<input id="precioVenta" name="precioVenta" type="number" min="0" step="0.25" value="0"></label><label>Porcentaje de ganancia (%)<input id="porcentaje" name="porcentaje" type="number" min="0" step="0.01" value="61"></label></div>
+          <div class="price-grid"><label>Precio de compra (Q)<input enterkeyhint="next" id="precioCompra" name="precioCompra" type="number" min="0" step="0.01" value="0"><small>Dejalo en 0 si aún no conocés el costo.</small></label><label>Precio de venta (Q)<input enterkeyhint="next" id="precioVenta" name="precioVenta" type="number" min="0" step="0.25" value="0"></label><label>Porcentaje de ganancia (%)<input enterkeyhint="next" id="porcentaje" name="porcentaje" type="number" min="0" step="0.01" value="61"></label></div>
           <p id="priceHint" class="price-hint"></p>
           <label class="status-check"><input type="checkbox" name="estado" checked> Producto activo</label>
         </section>
         <section class="product-panel">
           <div class="panel-title"><div><div><h2>Existencia</h2></div></div></div>
           <label>Grupo de productos<select id="replenishmentGroup" name="idGrupoReposicion"><option value="">Límites por producto</option></select></label>
-          <div id="individualLimits" class="limits-grid"><label>Cantidad mínima<input name="cantidadMinima" type="number" min="0" max="2147483647" step="1" required></label><label>Cantidad máxima<input name="cantidadMaxima" type="number" min="0" max="2147483647" step="1" required></label></div>
-          <div class="save-row"><button class="button button-primary" type="submit">Crear producto</button><button class="button button-quiet" type="reset">Limpiar formulario</button></div>
+          <div id="individualLimits" class="limits-grid"><label>Cantidad mínima<input enterkeyhint="next" name="cantidadMinima" type="number" min="0" max="2147483647" step="1" required></label><label>Cantidad máxima<input enterkeyhint="next" name="cantidadMaxima" type="number" min="0" max="2147483647" step="1" required></label></div>
+            <div class="save-row"><button class="button button-primary" type="submit">Crear producto</button><button id="cancelProductEdit" class="button button-quiet" type="button" hidden>Cancelar edición</button><button id="resetProductForm" class="button button-quiet" type="reset">Limpiar formulario</button></div>
           <p id="productMessage" class="form-message" role="status"></p>
         </section>
       </form>
@@ -112,13 +135,18 @@
         <section class="product-panel manager-panel"><h2>Categorías</h2><form id="categoryManageForm" class="manager-form"><label>Nombre<input name="nombre" maxlength="100" required></label><div class="manager-form-actions"><button class="button button-primary">Agregar</button><button type="button" class="button button-quiet cancel-edit" hidden>Cancelar</button></div></form><p class="form-message" role="status"></p><div class="table-scroll"><table><thead><tr><th>Nombre</th><th>Estado</th><th>Acciones</th></tr></thead><tbody id="categoryRows"></tbody></table></div></section>
       </section>
       <section id="viewProductGroups" class="workspace-view" hidden>
-        <section class="product-panel manager-panel"><h2>Grupos de productos</h2><form id="productGroupManageForm" class="manager-form manager-product-group-form"><label>Nombre<input name="nombre" maxlength="100" required></label><label>Mínimo<input name="cantidadMinima" type="number" min="0" step="1" required></label><label>Máximo<input name="cantidadMaxima" type="number" min="0" step="1" required></label><div class="manager-form-actions"><button class="button button-primary">Agregar</button><button type="button" class="button button-quiet cancel-edit" hidden>Cancelar</button></div></form><p class="form-message" role="status"></p><div class="table-scroll"><table><thead><tr><th>Nombre</th><th>Mínimo</th><th>Máximo</th><th>Estado</th><th>Acciones</th></tr></thead><tbody id="productGroupRows"></tbody></table></div></section>
+        <section class="product-panel manager-panel"><h2>Grupos de productos</h2><form id="productGroupManageForm" class="manager-form manager-product-group-form"><label>Nombre<input name="nombre" maxlength="100" required></label><label>Mínimo<input enterkeyhint="next" name="cantidadMinima" type="number" min="0" step="1" required></label><label>Máximo<input enterkeyhint="next" name="cantidadMaxima" type="number" min="0" step="1" required></label><div class="manager-form-actions"><button class="button button-primary">Agregar</button><button type="button" class="button button-quiet cancel-edit" hidden>Cancelar</button></div></form><p class="form-message" role="status"></p><div class="table-scroll"><table><thead><tr><th>Nombre</th><th>Mínimo</th><th>Máximo</th><th>Estado</th><th>Acciones</th></tr></thead><tbody id="productGroupRows"></tbody></table></div></section>
       </section>
       <section id="viewSupplierGroups" class="workspace-view" hidden>
         <section class="product-panel manager-panel"><h2>Grupos de proveedores</h2><form id="supplierGroupManageForm" class="manager-form"><label>Nombre<input name="nombre" maxlength="100" required></label><fieldset><legend>Proveedores</legend><div id="supplierChoices" class="supplier-choices" aria-live="polite"></div></fieldset><div class="manager-form-actions"><button class="button button-primary">Agregar</button><button type="button" class="button button-quiet cancel-edit" hidden>Cancelar</button></div></form><p class="form-message" role="status"></p><div class="table-scroll"><table><thead><tr><th>Grupo</th><th>Proveedores</th><th>Estado</th><th>Acciones</th></tr></thead><tbody id="supplierGroupRows"></tbody></table></div></section>
       </section>
     </section>
   </main>
+  <dialog id="catalogViewer" aria-labelledby="catalogPhotoName">
+    <header><strong id="catalogPhotoName"></strong><button type="button" aria-label="Cerrar foto" autofocus>×</button></header>
+    <img id="catalogPhotoLarge" alt="">
+    <div id="catalogPhotoStrip" role="group" aria-label="Fotos de esta página"></div>
+  </dialog>
 </body>
 </html>
 
