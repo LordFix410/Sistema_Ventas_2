@@ -14,6 +14,7 @@ SELECT b.IdBanco,b.Nombre,b.SaldoInicial,b.SaldoCapitalInicial,b.SaldoGananciaIn
       WHEN UPPER(b.Nombre) LIKE '%BAM%' THEN 'BAM' END Banco
 FROM dbo.FIN_BANCO_TEMPORAL b
 OUTER APPLY(SELECT COALESCE((SELECT TOP(1) d.SaldoReal FROM dbo.FIN_CONCILIACION_DETALLE d WHERE d.IdConciliacion=@corteId AND d.IdBanco=b.IdBanco AND d.Fondo='Capital'),b.SaldoCapitalInicial)
+ +ISNULL((SELECT SUM(l.MontoTotal) FROM dbo.FIN_DEPOSITO_LOTE l WHERE l.IdBanco=b.IdBanco AND l.CapitalDirecto=1 AND l.Anulado=0 AND (@corte IS NULL OR l.FechaRegistro>@corte)),0)
  +ISNULL((SELECT SUM(x.CapitalDepositado) FROM dbo.FIN_DEPOSITO_LOTE_CIERRE x JOIN dbo.FIN_DEPOSITO_LOTE l ON l.IdLote=x.IdLote WHERE l.IdBanco=b.IdBanco AND l.Anulado=0 AND (@corte IS NULL OR l.FechaRegistro>@corte)),0)
  +ISNULL((SELECT SUM(r.CapitalAcreditado) FROM dbo.FIN_CIERRE_VENTA_BANCO r WHERE r.IdBanco=b.IdBanco AND r.AfectaSaldo=1 AND (@corte IS NULL OR r.FechaRegistro>@corte)),0)
  -ISNULL((SELECT SUM(Monto) FROM dbo.FIN_TRANSFERENCIA_BANCARIA WHERE IdBancoOrigen=b.IdBanco AND Fondo='Capital' AND AfectaSaldo=1 AND (@corte IS NULL OR FechaRegistro>@corte)),0)

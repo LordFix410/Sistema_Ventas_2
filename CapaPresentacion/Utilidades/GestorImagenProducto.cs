@@ -5,6 +5,8 @@ using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.IO;
+using System.Collections.Generic;
+using System.Threading;
 using System.Linq;
 using System.Net.Http;
 using System.Net.Http.Headers;
@@ -21,6 +23,19 @@ namespace CapaPresentacion.Utilidades
         private const long CalidadJpeg = 86L;
         private static readonly HttpClient ClienteHttp = CrearCliente();
 
+        private static readonly Dictionary<string, Bitmap> Miniaturas = new Dictionary<string, Bitmap>();
+        private static DateTime reintentarDesde;
+        public static bool SinServicio { get; private set; }
+        public static event Action EstadoCambiado;
+
+        private static void MarcarServicio(bool disponible)
+        {
+            reintentarDesde = disponible ? DateTime.MinValue : DateTime.UtcNow.AddSeconds(20);
+            if (SinServicio == !disponible) return;
+            SinServicio = !disponible;
+            EstadoCambiado?.Invoke();
+        }
+
         private static HttpClient CrearCliente()
         {
             var cliente = new HttpClient { Timeout = TimeSpan.FromSeconds(25) };
@@ -31,6 +46,17 @@ namespace CapaPresentacion.Utilidades
         {
             get
             {
+                var ruta = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "servidor-web.txt");
+                if (File.Exists(ruta))
+                {
+                    var valor = File.ReadAllText(ruta).Trim();
+                    Uri url;
+                    if (!Uri.TryCreate(valor, UriKind.Absolute, out url) ||
+                        (url.Scheme != Uri.UriSchemeHttp && url.Scheme != Uri.UriSchemeHttps) ||
+                        url.UserInfo.Length != 0 || url.PathAndQuery != "/" || url.Fragment.Length != 0)
+                        throw new InvalidDataException("Revisa la dirección en servidor-web.txt.");
+                    return url;
+                }
                 var builder = new SqlConnectionStringBuilder(Conexion.cadena);
                 string host = (builder.DataSource ?? string.Empty).Trim();
                 if (host.StartsWith("tcp:", StringComparison.OrdinalIgnoreCase)) host = host.Substring(4);
@@ -109,7 +135,15 @@ namespace CapaPresentacion.Utilidades
         {
             try
             {
-                byte[] bytes = Descargar(rutaRelativa);
+                if (!RutaValida(rutaRelativa)) return null;
+                string clave = UrlApi.AbsoluteUri + "|" + rutaRelativa + "|" + ancho + "x" + alto;
+                lock (Miniaturas)
+                {
+                    Bitmap previa;
+                    if (Miniaturas.TryGetValue(clave, out previa)) return new Bitmap(previa);
+                }
+                if (DateTime.UtcNow < reintentarDesde) return null;
+                byte[] bytes = Descargar(rutaRelativa, true);
                 if (bytes == null) return null;
                 using (var stream = new MemoryStream(bytes))
                 using (Image original = Image.FromStream(stream))
@@ -124,6 +158,19 @@ namespace CapaPresentacion.Utilidades
                         int dibujarAncho = Math.Max(1, (int)(original.Width * escala));
                         int dibujarAlto = Math.Max(1, (int)(original.Height * escala));
                         graphics.DrawImage(original, (ancho - dibujarAncho) / 2, (alto - dibujarAlto) / 2, dibujarAncho, dibujarAlto);
+                    }
+                    if (ancho <= 160 && alto <= 160)
+                    {
+                        lock (Miniaturas)
+                        {
+                            if (Miniaturas.Count >= 256)
+                            {
+                                var primera = Miniaturas.Keys.First();
+                                Miniaturas[primera].Dispose();
+                                Miniaturas.Remove(primera);
+                            }
+                            if (!Miniaturas.ContainsKey(clave)) Miniaturas.Add(clave, new Bitmap(miniatura));
+                        }
                     }
                     return miniatura;
                 }
@@ -228,14 +275,24 @@ namespace CapaPresentacion.Utilidades
             return archivo;
         }
 
-        private static byte[] Descargar(string rutaRelativa)
+        private static byte[] Descargar(string rutaRelativa, bool miniatura = false)
         {
             if (!RutaValida(rutaRelativa)) return null;
             string url = "imagenes/" + string.Join("/", rutaRelativa.Replace('\\', '/').Split('/').Select(Uri.EscapeDataString));
-            using (var respuesta = ClienteHttp.GetAsync(new Uri(UrlApi, url)).GetAwaiter().GetResult())
+            try
             {
-                if (!respuesta.IsSuccessStatusCode) return null;
-                return respuesta.Content.ReadAsByteArrayAsync().GetAwaiter().GetResult();
+                using (var limite = new CancellationTokenSource(miniatura ? 2000 : 15000))
+                using (var respuesta = ClienteHttp.GetAsync(new Uri(UrlApi, url), limite.Token).GetAwaiter().GetResult())
+                {
+                    MarcarServicio((int)respuesta.StatusCode < 500);
+                    if (!respuesta.IsSuccessStatusCode) return null;
+                    return respuesta.Content.ReadAsByteArrayAsync().GetAwaiter().GetResult();
+                }
+            }
+            catch (Exception ex) when (ex is HttpRequestException || ex is OperationCanceledException)
+            {
+                MarcarServicio(false);
+                return null;
             }
         }
 

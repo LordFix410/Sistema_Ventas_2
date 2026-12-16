@@ -36,6 +36,15 @@ namespace CapaPresentacion
             usuarioActual = ousuario;
             claveUsuarioActual = claveUsuario ?? string.Empty;
             InitializeComponent();
+            string titulo = Text;
+            Action actualizarFotos = () =>
+            {
+                if (IsDisposed || !IsHandleCreated) return;
+                BeginInvoke((Action)(() => Text = Utilidades.GestorImagenProducto.SinServicio
+                    ? titulo + " — Fotos sin conexión. Puedes seguir vendiendo." : titulo));
+            };
+            Utilidades.GestorImagenProducto.EstadoCambiado += actualizarFotos;
+            FormClosed += (s, e) => Utilidades.GestorImagenProducto.EstadoCambiado -= actualizarFotos;
             CapaPresentacion.Utilidades.IconoAplicacion.Aplicar(this);
             // Ubicamos cada herramienta en el módulo donde se administra su información.
             menuMantenedor.DropDownItems.Remove(reposicionToolStripMenuItem);

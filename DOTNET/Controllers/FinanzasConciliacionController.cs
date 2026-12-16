@@ -30,6 +30,7 @@ namespace ImagenPDF.Controllers
 ), FundTotals AS (
  SELECT 'Capital' Fondo,CAST(COALESCE((SELECT SUM(d.SaldoReal) FROM dbo.FIN_CONCILIACION_DETALLE d WHERE d.IdConciliacion=@corteId AND d.Fondo='Capital'),(SELECT ISNULL(SUM(SaldoCapitalInicial),0)+150.00 FROM dbo.FIN_BANCO_TEMPORAL WHERE Activo=1))
    +ISNULL((SELECT SUM(CapitalAsignado) FROM dbo.VW_FIN_CIERRE_ACTIVO WHERE @corte IS NULL OR FechaRegistro>@corte),0)
+   +ISNULL((SELECT SUM(MontoTotal) FROM dbo.FIN_DEPOSITO_LOTE WHERE CapitalDirecto=1 AND Anulado=0 AND (@corte IS NULL OR FechaRegistro>@corte)),0)
    +ISNULL((SELECT SUM(Monto) FROM dbo.FIN_AJUSTE_CUENTA_TEMPORAL WHERE Cuenta='Capital' AND (@corte IS NULL OR Fecha>@corte)),0)
    -ISNULL((SELECT SUM(Monto) FROM dbo.FIN_MOVIMIENTO WHERE Anulado=0 AND CuentaOrigen IN ('Capital','Caja') AND (@corte IS NULL OR FechaRegistro>@corte)),0)
    -ISNULL((SELECT SUM(Monto) FROM dbo.PAGO_GASTO_PERSONAL WHERE CuentaOrigen='Capital' AND Anulado=0 AND (@corte IS NULL OR FechaRegistro>@corte)),0) AS decimal(12,2)) Total

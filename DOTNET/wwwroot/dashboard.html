@@ -10,9 +10,9 @@
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="stylesheet" href="css/app.css?v=18">
   <link rel="stylesheet" href="css/finanzas.css?v=8">
-  <link rel="stylesheet" href="css/dashboard.css?v=9">
+  <link rel="stylesheet" href="css/dashboard.css?v=10">
   <script src="/js/pwa.js?v=1" defer></script>
-  <script src="js/fondos.js?v=1" defer></script><script src="js/metas.js?v=1" defer></script><script src="js/dashboard.js?v=9" defer></script>
+  <script src="js/fondos.js?v=1" defer></script><script src="js/metas.js?v=1" defer></script><script src="js/dashboard.js?v=10" defer></script>
 </head>
 <body class="finance-page dashboard-page">
   <nav class="site-nav">
@@ -55,6 +55,30 @@
         <article class="dash-card goal-gain"><h2>Total de Ganancia</h2><strong id="goalGain">Q 0.00</strong></article>
       </section>
 
+      <section class="dash-card bank-review" hidden id="bankReview">
+        <h2>Comparar bancos</h2>
+        <p>Compara el saldo esperado hoy con el de tu app bancaria. Los cierres sin depositar quedan fuera.</p>
+        <div class="bank-line" aria-hidden="true"><span>Banco</span><span>Esperado</span><span>Saldo real</span></div>
+        <div id="bankRows"></div>
+        <div class="bank-line bank-total"><span>Suma de bancos</span><strong id="bankExpected"></strong><strong id="bankActual"></strong></div>
+        <p id="bankDifference" role="status"></p>
+        <small>Solo para comparar. Los importes se borran al actualizar o salir.</small>
+      </section>
+      <section class="dash-ledger" aria-label="Distribución del dinero">
+        <h2 class="ledger-title">Dónde está cada quetzal</h2>
+        <div class="ledger-head" aria-hidden="true"><span></span><span>Capital</span><span>Ganancia</span><span>Total</span></div>
+        <div id="ledgerList" class="ledger-list"></div>
+      </section>
+
+      <section class="dash-card dash-checks" aria-label="Revisión rápida">
+        <h2>Revisión rápida</h2>
+        <ul id="checkList" class="check-list"></ul>
+      </section>
+
+      <div class="dashboard-footer">
+        <span>Compara los saldos con tus estados de cuenta bancarios.</span>
+        <button id="refreshButton" class="button button-quiet" type="button">Actualizar</button>
+      </div>
       <section id="monthly" hidden>
         <article class="dash-card month-card">
           <h2>Meta de ganancia del mes</h2>
@@ -104,21 +128,6 @@
           <small>Unidades registradas en ventas de productos, descontando devoluciones.</small>
         </article>
       </section>
-      <section class="dash-ledger" aria-label="Distribución del dinero">
-        <h2 class="ledger-title">Dónde está cada quetzal</h2>
-        <div class="ledger-head" aria-hidden="true"><span></span><span>Capital</span><span>Ganancia</span><span>Total</span></div>
-        <div id="ledgerList" class="ledger-list"></div>
-      </section>
-
-      <section class="dash-card dash-checks" aria-label="Revisión rápida">
-        <h2>Revisión rápida</h2>
-        <ul id="checkList" class="check-list"></ul>
-      </section>
-
-      <div class="dashboard-footer">
-        <span>Compara los saldos con tus estados de cuenta bancarios.</span>
-        <button id="refreshButton" class="button button-quiet" type="button">Actualizar</button>
-      </div>
     </section>
   </main>
   <script src="js/file-transfer.js" defer></script>

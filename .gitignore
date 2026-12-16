@@ -58,3 +58,9 @@ DOTNET/imagenes/
 
 # Ejecutables generados por el instalador
 Instalador/Salida/
+
+Instalador/Web/
+
+/Actualizaciones/
+/Actualizador/Estado/
+/Actualizador/firma-publica.xml

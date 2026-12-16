@@ -39,6 +39,7 @@ namespace ImagenPDF
             app.UseDefaultFiles();
             app.UseStaticFiles();
             var productImagesPath = ProductImageStorage.Root(configuration, environment);
+            System.Console.WriteLine($"Fotos de productos: {Path.Combine(productImagesPath, "productos")}");
             Directory.CreateDirectory(productImagesPath);
             Directory.CreateDirectory(Path.Combine(productImagesPath, "productos"));
             var migratedProductImages = ProductImageStorage.MigrateLegacyProductImages(environment, productImagesPath);
@@ -46,8 +47,11 @@ namespace ImagenPDF
                 System.Console.WriteLine($"Se copiaron {migratedProductImages} fotos de productos al almacenamiento persistente: {Path.Combine(productImagesPath, "productos")}");
             app.UseStaticFiles(new StaticFileOptions
             {
-                FileProvider = new PhysicalFileProvider(productImagesPath),
-                RequestPath = "/imagenes"
+                FileProvider = new PhysicalFileProvider(Path.Combine(productImagesPath, "productos")),
+                RequestPath = "/imagenes/productos",
+                ContentTypeProvider = new Microsoft.AspNetCore.StaticFiles.FileExtensionContentTypeProvider(
+                    new System.Collections.Generic.Dictionary<string, string>(System.StringComparer.OrdinalIgnoreCase)
+                    { [".jpg"] = "image/jpeg", [".png"] = "image/png", [".jpeg"] = "image/jpeg" })
             });
             app.UseRouting();
             app.UseEndpoints(endpoints =>

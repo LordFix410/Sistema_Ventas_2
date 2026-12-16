@@ -7,7 +7,29 @@
   async function api(url,options={}) { const r=await fetch(url,{credentials:'same-origin',headers:{'Content-Type':'application/json',...(options.headers||{})},...options}); const d=r.status===204?null:await r.json().catch(()=>({})); if(!r.ok){if((r.status===401||r.status===403)&&url!='/api/productos/sesion')showLogin(false);throw new Error(d?.mensaje||'No se pudo completar la solicitud.');} return d; }
   function showLogin(ok,name='') { $('#loginPanel').hidden=ok; $('#moduleApp').hidden=!ok; $('#responsibleName').textContent=name; }
   function selectedIds(){return [...document.querySelectorAll('#pendingClosings input:checked')].map(x=>Number(x.value));}
-  function renderClosings(){const body=$('#pendingClosings');body.replaceChildren();$('#noClosings').hidden=data.cierres.length>0; for(const c of data.cierres){const tr=document.createElement('tr');const pick=document.createElement('td'),box=document.createElement('input');box.type='checkbox';box.checked=true;box.value=c.id;box.setAttribute('aria-label',`Seleccionar cierre del ${c.fecha}`);pick.append(box);const label=document.createElement('td');label.textContent=`${c.fecha}${c.responsable?` · ${c.responsable}`:''}`;const sale=document.createElement('td');sale.textContent=currency.format(c.ventas);const cap=document.createElement('td');cap.textContent=currency.format(c.capitalNeto);cap.title=`Generó ${currency.format(c.capital)} y tuvo ${currency.format(c.salidasCapital)} en salidas de Capital pagadas en efectivo.`;const gain=document.createElement('td');gain.textContent=currency.format(c.gananciaNeta);gain.title=`Generó ${currency.format(c.ganancia)} y tuvo ${currency.format(c.salidasGanancia)} en salidas de Ganancia pagadas en efectivo.`;tr.append(pick,label,sale,cap,gain);body.append(tr);box.addEventListener('change',updateBatch);}}
+  function renderClosings(){
+    const list = $('#pendingClosings');
+    list.replaceChildren();
+    $('#noClosings').hidden = data.cierres.length > 0;
+    $('#saveDeposit').disabled = !data.cierres.length;
+    for(const c of data.cierres){
+      const label = document.createElement('label'), box = document.createElement('input');
+      box.type = 'checkbox';
+      box.checked = true;
+      box.value = c.id;
+      box.addEventListener('change', updateBatch);
+      const amount = document.createElement('b');
+      amount.textContent = currency.format(c.capitalNeto + c.gananciaNeta);
+      label.append(box, [c.fecha,c.responsable].filter(Boolean).join(' · '), amount);
+      list.append(label);
+    }
+  }
+  function brief(plan){
+    if(!plan) return '';
+    if(!plan.monto) return 'Sin transferencia pendiente';
+    return plan.fondo === 'Capital' ? 'Capital en BAM · ' + currency.format(plan.monto)
+      : 'Banrural → BAM · ' + currency.format(plan.monto);
+  }
   function updateBatch(){
     const ids = new Set(selectedIds());
     const picked = data.cierres.filter(c => ids.has(c.id));
@@ -20,12 +42,12 @@
     const next = Fondos.calcular(data.fondosBanco, [{idBanco,capital,ganancia}]);
     $('#batchPlan').textContent = capital < 0 || ganancia < 0
       ? 'Incluye más cierres para cubrir los fondos negativos.'
-      : idBanco && ids.size ? 'Después de registrar esta boleta · ' + Fondos.resumen(next,currency) : '';
+      : idBanco && ids.size && next ? 'Tras depósito · ' + brief(next) : '';
   }
   $('#depositForm [name=idBanco]').addEventListener('change', updateBatch);
   function suggestTransfer(){
     const plan = Fondos.calcular(data.fondosBanco);
-    $('#netTransfer').textContent = 'Con los saldos actuales · ' + Fondos.resumen(plan,currency);
+    $('#netTransfer').textContent = brief(plan);
     $('#offsetAudit').hidden = !plan?.compensado;
     if (plan?.compensado) {
       const bam = data.fondosBanco.find(b => b.idBanco !== plan.banrural && b.ajusteCapital < 0);
@@ -45,12 +67,26 @@
   }
   function fillBankSelect(select,placeholder=false,excludedId=null){select.replaceChildren();if(placeholder)select.add(new Option('Selecciona banco',''));for(const b of data.bancos)if(b.id!==excludedId)select.add(new Option(b.nombre,String(b.id)));}
   function renderTransferDestinations(){const origin=Number($('#transferForm [name=idBancoOrigen]').value);const destination=$('#transferForm [name=idBancoDestino]');const previous=Number(destination.value);fillBankSelect(destination,true,origin||null);if(previous&&previous!==origin&&data.bancos.some(b=>b.id===previous))destination.value=String(previous);else if(origin){const firstOther=data.bancos.find(b=>b.id!==origin);if(firstOther)destination.value=String(firstOther.id);}}
-  function renderBanks(){const list=$('#bankBalances');list.replaceChildren();if(!data.bancos.length){const p=document.createElement('p');p.className='empty-state';p.textContent='Agrega tus bancos e ingresa el saldo inicial separado entre Capital y Ganancia.';list.append(p);}for(const b of data.bancos){const row=document.createElement('article');row.className='bank-balance-item';const name=document.createElement('strong');name.textContent=b.nombre;const balance=document.createElement('strong');balance.textContent=currency.format(b.saldo);const opening=document.createElement('small');opening.textContent=`Inicio: Capital ${currency.format(b.saldoCapitalInicial)} · Ganancia ${currency.format(b.saldoGananciaInicial)}`;row.append(name,balance,opening);list.append(row);}const banrural=data.bancos.filter(b=>/banrural/i.test(b.nombre));const bam=data.bancos.filter(b=>/\bbam\b/i.test(b.nombre));const depositBank=$('#depositForm [name=idBanco]');fillBankSelect(depositBank,true);if(banrural.length===1)depositBank.value=String(banrural[0].id);const transferOrigin=$('#transferForm [name=idBancoOrigen]');fillBankSelect(transferOrigin,true);if(banrural.length===1)transferOrigin.value=String(banrural[0].id);renderTransferDestinations();if(bam.length===1&&(!banrural.length||bam[0].id!==banrural[0].id))$('#transferForm [name=idBancoDestino]').value=String(bam[0].id);}
-  function renderFunds(){const box=$('#pendingFunds');box.replaceChildren();for(const b of data.fondosBanco){const row=document.createElement('div');row.className='pending-fund-item';const name=document.createElement('strong');name.textContent=b.banco;const amounts=document.createElement('span');amounts.textContent=`Saldo actual · Capital ${currency.format(b.capital)} · Ganancia ${currency.format(b.ganancia)}`;row.append(name,amounts);box.append(row);}updateTransferLimit();}
+  function renderBanks(){fillBankSelect($('#directForm [name=idBanco]'),true);const list=$('#bankBalances');list.replaceChildren();if(!data.bancos.length){const p=document.createElement('p');p.className='empty-state';p.textContent='Agrega tus bancos e ingresa el saldo inicial separado entre Capital y Ganancia.';list.append(p);}for(const b of data.bancos){const row=document.createElement('article');row.className='bank-balance-item';const name=document.createElement('strong');name.textContent=b.nombre;const balance=document.createElement('strong');balance.textContent=currency.format(b.saldo);row.append(name,balance);list.append(row);}const banrural=data.bancos.filter(b=>/banrural/i.test(b.nombre));const bam=data.bancos.filter(b=>/\bbam\b/i.test(b.nombre));const depositBank=$('#depositForm [name=idBanco]');fillBankSelect(depositBank,true);if(banrural.length===1)depositBank.value=String(banrural[0].id);const transferOrigin=$('#transferForm [name=idBancoOrigen]');fillBankSelect(transferOrigin,true);if(banrural.length===1)transferOrigin.value=String(banrural[0].id);renderTransferDestinations();if(bam.length===1&&(!banrural.length||bam[0].id!==banrural[0].id))$('#transferForm [name=idBancoDestino]').value=String(bam[0].id);}
+  function renderFunds(){
+    const box = $('#pendingFunds');
+    box.replaceChildren();
+    for(const b of data.fondosBanco){
+      const row = document.createElement('div');
+      row.className = 'pending-fund-item';
+      const name = document.createElement('strong'), amount = document.createElement('span');
+      const rural = /banrural/i.test(b.banco), bam = /bam/i.test(b.banco);
+      name.textContent = b.banco + (rural ? ' · Capital' : bam ? ' · Ganancia' : ' · Total');
+      amount.textContent = currency.format(rural ? b.capital : bam ? b.ganancia : b.capital + b.ganancia);
+      row.append(name,amount);
+      box.append(row);
+    }
+    updateTransferLimit();
+  }
   function updateTransferLimit(){const from=Number($('#transferForm [name=idBancoOrigen]').value);const fund=$('#transferForm [name=fondo]').value;const bank=data.fondosBanco.find(x=>x.idBanco===from);const available=bank?(fund==='Capital'?bank.capital:bank.ganancia):0;const input=$('#transferForm [name=monto]');input.removeAttribute('max');input.placeholder=`Disponible: ${currency.format(available)}`;}
-  function renderMovements(items){const list=$('#movementList');list.replaceChildren();if(!items.length){const e=document.createElement('p');e.className='empty-state';e.textContent='Todavía no hay depósitos ni transferencias.';list.append(e);return;}for(const item of items){const row=document.createElement('article');row.className='closing-audit-item';const h=document.createElement('div');h.className='closing-audit-header';const title=document.createElement('strong');title.textContent=`${item.tipo} · ${item.fecha}`;const amount=document.createElement('strong');amount.textContent=currency.format(item.monto);h.append(title,amount);const detail=document.createElement('span');detail.textContent=`${item.banco} · ${item.concepto} · ${item.detalle}`;const owner=document.createElement('small');owner.textContent=item.responsable||'';row.append(h,detail,owner);if(item.tipo==='Depósito'&&!item.anulado){const cancel=document.createElement('button');cancel.type='button';cancel.className='button button-danger-quiet';cancel.textContent='Anular';cancel.addEventListener('click',async()=>{const reason = await FinanceDialogs.prompt({ eyebrow: "AUDITORÍA", title: "Motivo para anular la boleta", message: "Escribe por qué se anula este depósito.", label: "Motivo", placeholder: "Ej. Se ingresó mal el comprobante", confirmText: "Continuar" });
+  function renderMovements(items){const list=$('#movementList');list.replaceChildren();if(!items.length){const e=document.createElement('p');e.className='empty-state';e.textContent='Todavía no hay depósitos ni transferencias.';list.append(e);return;}for(const item of items){const row=document.createElement('article');row.className='closing-audit-item';const h=document.createElement('div');h.className='closing-audit-header';const title=document.createElement('strong');title.textContent=`${item.tipo} · ${item.fecha}`;const amount=document.createElement('strong');amount.textContent=currency.format(item.monto);h.append(title,amount);const detail=document.createElement('span');detail.textContent=`${item.banco} · ${item.concepto} · ${item.detalle}`;const owner=document.createElement('small');owner.textContent=item.responsable||'';row.append(h,detail,owner);if(['Depósito','Capital directo'].includes(item.tipo)&&!item.anulado){const cancel=document.createElement('button');cancel.type='button';cancel.className='button button-danger-quiet';cancel.textContent='Anular';cancel.addEventListener('click',async()=>{const reason = await FinanceDialogs.prompt({ eyebrow: "AUDITORÍA", title: "Motivo para anular la boleta", message: "Escribe por qué se anula este depósito.", label: "Motivo", placeholder: "Ej. Se ingresó mal el comprobante", confirmText: "Continuar" });
 if (!reason?.trim()) return;
-const confirmed = await FinanceDialogs.confirm({ title: "Anular depósito", details: [{ label: "Monto", value: currency.format(item.monto) }], note: "La anulación quedará en el historial. Solo se permite antes de que el banco tenga transferencias o salidas registradas.", confirmText: "Anular depósito", danger: true });
+const confirmed = await FinanceDialogs.confirm({ title: "Anular depósito", details: [{ label: "Monto", value: currency.format(item.monto) }], note: "La anulación quedará en el historial.", confirmText: "Anular depósito", danger: true });
 if (!confirmed) return;
 try{await api(`/api/finanzas/operaciones/depositos/${item.id}/anular`,{method:'POST',body:JSON.stringify({motivo:reason.trim()})});message('Depósito anulado y conservado en auditoría.',true);await refresh();}catch(x){message(x.message);}});row.append(cancel);}list.append(row);}}
   async function refresh(){try{data=await api('/api/finanzas/operaciones/depositos');renderClosings();renderBanks();suggestTransfer();renderFunds();updateBatch();renderMovements((await api('/api/finanzas/operaciones/movimientos?tipo=depositos')).movimientos||[]);}catch(e){message(e.message);}}
@@ -62,6 +98,40 @@ try{await api(`/api/finanzas/operaciones/depositos/${item.id}/anular`,{method:'P
     updateTransferLimit();
   });
   $('#transferForm [name=idBancoDestino]').addEventListener('change',()=>{ $('#transferForm [name=monto]').value=''; });
+  const direct = $('#directForm');
+  direct.elements.fecha.value = direct.elements.fecha.max = today();
+  direct.addEventListener('keydown', e => {
+    if(e.key === 'Enter' && e.target.tagName === 'INPUT') e.preventDefault();
+  });
+  direct.addEventListener('submit', async e => {
+    e.preventDefault();
+    const button = direct.querySelector('button'), result = $('#directResult');
+    if(button.disabled) return;
+    const {idBanco,monto,fecha,comprobante} = direct.elements;
+    const bank = data.bancos.find(b => b.id === Number(idBanco.value));
+    const payload = {idBanco:bank?.id,monto:Number(monto.value),fecha:fecha.value,comprobante:comprobante.value.trim()};
+    result.classList.remove('success');
+    result.textContent = '';
+    if(!bank || !payload.comprobante){result.textContent='Selecciona banco y escribe la boleta.';return;}
+    button.disabled = true;
+    try {
+      const ok = await FinanceDialogs.confirm({
+        title:'Depósito directo de capital',
+        details:[{label:'Banco',value:bank.nombre},{label:'Capital',value:currency.format(payload.monto)},
+          {label:'Fecha',value:payload.fecha},{label:'Boleta',value:payload.comprobante}],
+        note:'Capital nuevo, sin venta ni cierre. Verifica que no esté ya conciliado.',
+        confirmText:'Registrar capital'
+      });
+      if(!ok) return;
+      await api('/api/finanzas/operaciones/depositos/directo',{method:'POST',body:JSON.stringify(payload)});
+      direct.reset();
+      fecha.value = fecha.max = today();
+      result.textContent = 'Capital registrado · ' + bank.nombre + ' · ' + currency.format(payload.monto);
+      result.classList.add('success');
+      await refresh();
+    } catch(error){result.textContent=error.message;}
+    finally {button.disabled=false;}
+  });
   $('#depositForm').addEventListener('submit',async e=>{e.preventDefault();const formElement=e.currentTarget;const f=new FormData(formElement),ids=selectedIds();if(!ids.length){message('Selecciona al menos un cierre para esta boleta.');return;}const picked=data.cierres.filter(c=>ids.includes(c.id)),total=picked.reduce((s,c)=>s+c.capitalNeto+c.gananciaNeta,0),capital=picked.reduce((s,c)=>s+c.capitalNeto,0),gain=picked.reduce((s,c)=>s+c.gananciaNeta,0);const bank = data.bancos.find(b => b.id === Number(f.get("idBanco")));
 if (capital < -0.005 || gain < -0.005) { message('Incluye más cierres para cubrir los fondos negativos.'); return; }
 const confirmed = await FinanceDialogs.confirm({
@@ -76,7 +146,7 @@ const confirmed = await FinanceDialogs.confirm({
   note: $('#batchPlan').textContent,
   confirmText: "Registrar depósito"
 });
-if (!confirmed) return;$('#saveDeposit').disabled=true;try{const r=await api('/api/finanzas/operaciones/depositos',{method:'POST',body:JSON.stringify({idBanco:Number(f.get('idBanco')),idsCierre:ids,fecha:f.get('fecha'),comprobante:String(f.get('comprobante')).trim()})});message(`Boleta ${currency.format(r.totalDepositado)} registrada · Capital ${currency.format(r.capital)} · Ganancia ${currency.format(r.ganancia)}.`,true);formElement.reset();formElement.querySelector('[name=fecha]').value=today();await refresh();}catch(x){message(x.message);}finally{$('#saveDeposit').disabled=false;}});
+if (!confirmed) return;$('#saveDeposit').disabled=true;try{const r=await api('/api/finanzas/operaciones/depositos',{method:'POST',body:JSON.stringify({idBanco:Number(f.get('idBanco')),idsCierre:ids,fecha:f.get('fecha'),comprobante:String(f.get('comprobante')).trim()})});message(`Boleta ${currency.format(r.totalDepositado)} registrada · Capital ${currency.format(r.capital)} · Ganancia ${currency.format(r.ganancia)}.`,true);formElement.reset();formElement.querySelector('[name=fecha]').value=today();await refresh();}catch(x){message(x.message);}finally{$('#saveDeposit').disabled=!data.cierres.length;}});
   $('#transferForm').addEventListener('submit',async e=>{e.preventDefault();const formElement=e.currentTarget,submitter=e.submitter;const f=new FormData(formElement),amount=Number(f.get('monto')),soloAuditoria=submitter?.id==='saveTransferAudit';const sourceId=Number(f.get('idBancoOrigen')),destinationId=Number(f.get('idBancoDestino'));const src=data.bancos.find(b=>b.id===sourceId),dst=data.bancos.find(b=>b.id===destinationId);if(!src||!dst){message('Selecciona banco de origen y destino.');return;}if(sourceId===destinationId){message('El banco de destino debe ser distinto al de origen.');return;}if(!Number.isFinite(amount)||amount<=0){message('Ingresa un monto mayor que cero.');return;}if(!soloAuditoria){const bank=data.fondosBanco.find(b=>b.idBanco===sourceId),available=bank?(f.get('fondo')==='Capital'?bank.capital:bank.ganancia):0;if(amount-available>0.001){message(`El máximo disponible para ${f.get('fondo')} en ${src.nombre} es ${currency.format(available)}.`);return;}}const confirmed = await FinanceDialogs.confirm({
   title: soloAuditoria ? "Guardar transferencia en historial" : "Confirmar transferencia",
   details: [

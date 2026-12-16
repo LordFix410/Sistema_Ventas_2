@@ -20,7 +20,7 @@
     loginPanel.hidden = signedIn;
     dashboardApp.hidden = !signedIn;
     if (signedIn) $('#responsibleName').textContent = name;
-    else { loginForm.reset(); $('#monthly').hidden=true; }
+    else { $('#bankRows').replaceChildren(); $('#dashboardApp').hidden=true; loginForm.reset(); $('#monthly').hidden=true; }
   }
 
   async function api(url, options = {}) {
@@ -74,6 +74,60 @@
     list.append(item);
   }
 
+  function compareBanks(banks) {
+    const rows = $('#bankRows');
+    rows.replaceChildren();
+    $('#bankReview').hidden = !banks.length;
+    let expected = 0;
+    const entries = banks.map(bank => {
+      const cents = Fondos.centavos(bank.capital) + Fondos.centavos(bank.ganancia);
+      expected += cents;
+      const row = document.createElement('div');
+      row.className = 'bank-line';
+      const name = document.createElement('span');
+      name.textContent = bank.nombre;
+      const amount = document.createElement('strong');
+      amount.textContent = money(cents / 100);
+      const input = document.createElement('input');
+      input.type = 'number';
+      input.step = '0.01';
+      input.inputMode = 'decimal';
+      input.placeholder = 'Q 0.00';
+      input.autocomplete = 'off';
+      input.setAttribute('aria-label', 'Saldo real de ' + bank.nombre);
+      const note = document.createElement('small');
+      row.append(name, amount, input, note);
+      rows.append(row);
+      input.addEventListener('input', update);
+      return {input, cents, note};
+    });
+    function describe(delta) {
+      return delta === 0 ? 'Cuadra' : (delta > 0 ? 'Sobran ' : 'Faltan ') + money(Math.abs(delta) / 100);
+    }
+    function update() {
+      let actual = 0, count = 0, mismatches = 0;
+      for (const {input, cents, note} of entries) {
+        if (!input.validity.valid || input.value === '') {
+          note.textContent = input.validity.valid ? '' : 'Revisa el importe y los centavos.';
+          continue;
+        }
+        const value = Fondos.centavos(input.value);
+        actual += value;
+        count++;
+        if (value !== cents) mismatches++;
+        note.textContent = describe(value - cents);
+        note.className = value === cents ? 'balanced' : '';
+      }
+      const complete = count === entries.length;
+      $('#bankActual').textContent = complete ? money(actual / 100) : '—';
+      $('#bankDifference').textContent = !complete ? 'Ingresa todos los saldos para comparar la suma.'
+        : actual === expected && mismatches ? 'La suma cuadra, pero hay diferencias entre cuentas.'
+        : 'Total · ' + describe(actual - expected);
+    }
+    $('#bankExpected').textContent = money(expected / 100);
+    update();
+  }
+
   function render(data) {
     if (data.mes) {
       $('#monthLabel').textContent = new Date(data.mes + '-01T12:00:00')
@@ -81,6 +135,7 @@
     }
 
     const banks = Array.isArray(data.bancos) ? data.bancos : [];
+    compareBanks(banks);
     const sumCapital = banks.reduce((sum, bank) => sum + number(bank.capital), 0);
     const sumGain = banks.reduce((sum, bank) => sum + number(bank.ganancia), 0);
     const totalCapital = number(data.capitalDepositosMasCaja ?? data.capital);
@@ -107,7 +162,7 @@
       ledgerRow('Suma de bancos', sumCapital, sumGain, true),
       ledgerRow('En caja (fijo)', fixedCashCapital, fixedCashGain),
       ledgerRow('Cierres sin depositar', pendingCapital, pendingGain),
-      ledgerRow('Total real', totalCapital, totalGain, true)
+      ledgerRow('Total esperado', totalCapital, totalGain, true)
     );
 
     const checks = $('#checkList');

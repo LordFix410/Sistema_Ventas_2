@@ -97,3 +97,18 @@
 #trendBars i span.negative{background:#c45b42}
 .month-bar b{text-align:right;font-variant-numeric:tabular-nums}
 @media(min-width:760px){#monthly{grid-template-columns:repeat(2,minmax(0,1fr))}#monthly article:nth-child(3){grid-column:1/-1}}
+
+.bank-review{margin-bottom:12px}
+.bank-review p,.bank-review small{font-size:.86rem;line-height:1.4;color:#456276}
+.bank-line{display:grid;grid-template-columns:1fr 1.2fr 1.25fr;align-items:center;gap:4px 8px;padding:9px 0;font-size:.94rem;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.bank-line>*{min-width:0;text-align:right}
+.bank-line>:first-child{text-align:left}
+.bank-line[aria-hidden]{font-size:.8rem;color:#456276}
+.bank-line input{width:100%;box-sizing:border-box;padding:10px 5px;border:1px solid #9cb3c2;border-radius:8px;font-size:16px;color:#12324a}
+.bank-line small{grid-column:1/-1;color:#914200}
+.bank-line small:empty{display:none}
+.bank-line .balanced{color:#096747}
+#bankRows>div,.bank-total{border-top:1px solid #d5e3ec}
+.bank-total,#bankDifference{font-weight:700;color:#12324a}
+#monthly{margin-top:18px}
+@media(max-width:380px){.bank-line{font-size:.82rem;gap:4px}.bank-review{padding:12px}}

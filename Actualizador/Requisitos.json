@@ -1,0 +1,34 @@
+﻿{
+  "controles": [
+    {
+      "migracion": "migracion_deposito_directo.sql",
+      "columnas": [
+        "FIN_DEPOSITO_LOTE.CapitalDirecto"
+      ]
+    },
+    {
+      "migracion": "migracion_gastos_fijos.sql",
+      "columnas": [
+        "GASTO_PERSONAL.MesInicio",
+        "GASTO_PERSONAL.MesFin",
+        "FIN_MOVIMIENTO.Anulado",
+        "PAGO_GASTO_PERSONAL.Anulado"
+      ]
+    },
+    {
+      "migracion": "migracion_ventas_transferencia_cierre.sql",
+      "columnas": [
+        "FIN_CIERRE_TEMPORAL.VentasTransferencia",
+        "FIN_CIERRE_VENTA_BANCO.CapitalAcreditado"
+      ]
+    },
+    {
+      "migracion": "migracion_finanzas_cierres_depositos.sql",
+      "columnas": [
+        "FIN_CIERRE_TEMPORAL.MontoCierresPendientes",
+        "FIN_DEPOSITO_LOTE_CIERRE.CapitalDepositado",
+        "FIN_CIERRE_ARRASTRE.IdCierreNuevo"
+      ]
+    }
+  ]
+}

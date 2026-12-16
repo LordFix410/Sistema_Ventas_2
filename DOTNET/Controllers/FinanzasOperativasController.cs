@@ -111,6 +111,60 @@ WHERE p.MontoProgramado>0 OR (g.Activo=1 AND p.MontoProgramado=0 AND g.MontoMens
             catch (SqlException ex) { _logger.LogError(ex, "No se pudo registrar cuenta bancaria."); return StatusCode(503, new { mensaje = "No se pudo guardar la cuenta bancaria." }); }
         }
 
+        public sealed class DirectCapitalRequest
+        {
+            public int IdBanco { get; set; }
+            public decimal Monto { get; set; }
+            public DateTime Fecha { get; set; }
+            public string? Comprobante { get; set; }
+        }
+
+        private const string UniqueReceipt = @"
+IF EXISTS(SELECT 1 FROM dbo.FIN_DEPOSITO_LOTE WITH(UPDLOCK,HOLDLOCK)
+ WHERE IdBanco=@banco AND Anulado=0 AND Comprobante=@comprobante)
+ THROW 51521,'Esta boleta ya está registrada en ese banco.',1;";
+
+        [HttpPost("depositos/directo")]
+        public async Task<IActionResult> DirectCapital([FromBody] DirectCapitalRequest request)
+        {
+            if (!UserId.HasValue) return Unauthorized(new { mensaje = "La sesión venció." });
+            if (string.IsNullOrWhiteSpace(ConnectionString)) return StatusCode(503, new { mensaje = "Falta configurar SQL Server." });
+            var receipt = request.Comprobante?.Trim();
+            if (request.IdBanco <= 0 || request.Monto <= 0 || request.Monto > 9999999999.99m ||
+                decimal.Round(request.Monto, 2) != request.Monto || request.Fecha == default ||
+                request.Fecha.Date > DateTime.Today || string.IsNullOrEmpty(receipt) || receipt.Length > 100)
+                return BadRequest(new { mensaje = "Revisa banco, monto, fecha y boleta." });
+            try
+            {
+                await using var connection = new SqlConnection(ConnectionString);
+                await connection.OpenAsync();
+                using var tx = connection.BeginTransaction(IsolationLevel.Serializable);
+                await using var cmd = new SqlCommand(@"
+IF NOT EXISTS(SELECT 1 FROM dbo.FIN_BANCO_TEMPORAL WITH(UPDLOCK,HOLDLOCK) WHERE IdBanco=@banco AND Activo=1)
+ THROW 51041,'El banco seleccionado no está activo.',1;" + UniqueReceipt + @"
+DECLARE @ahora datetime2(0)=SYSDATETIME();
+IF EXISTS(SELECT 1 FROM dbo.FIN_CONCILIACION WHERE FechaRegistro>=@ahora)
+ THROW 51522,'Conciliación en curso. Vuelve a intentar en unos segundos.',1;
+INSERT dbo.FIN_DEPOSITO_LOTE(IdBanco,MontoTotal,Fecha,Comprobante,IdUsuario,CapitalDirecto,FechaRegistro)
+VALUES(@banco,@monto,@fecha,@comprobante,@usuario,1,@ahora);
+SELECT CONVERT(int,SCOPE_IDENTITY());", connection, tx);
+                cmd.Parameters.Add("@banco", SqlDbType.Int).Value = request.IdBanco;
+                cmd.Parameters.Add("@usuario", SqlDbType.Int).Value = UserId.Value;
+                cmd.Parameters.Add("@monto", SqlDbType.Decimal).Value = request.Monto;
+                cmd.Parameters.Add("@fecha", SqlDbType.Date).Value = request.Fecha.Date;
+                cmd.Parameters.Add("@comprobante", SqlDbType.VarChar, 100).Value = receipt;
+                var id = await cmd.ExecuteScalarAsync();
+                await tx.CommitAsync();
+                return Ok(new { id, capital = request.Monto, ganancia = 0 });
+            }
+            catch (SqlException ex) when (ex.Number is 51041 or 51521 or 51522) { return Conflict(new { mensaje = ex.Message }); }
+            catch (SqlException ex)
+            {
+                _logger.LogError(ex, "Error en depósito directo de capital.");
+                return StatusCode(503, new { mensaje = "No se pudo registrar el depósito directo." });
+            }
+        }
+
         [HttpPost("depositos")]
         public async Task<IActionResult> SaveDeposit([FromBody] DepositBatchRequest request)
         {
@@ -142,6 +196,7 @@ WHERE c.IdCierreTemporal IN ({ids});
 SET @totalDeposito=@netoCapital+@netoGanancia;
 IF @netoCapital<0 OR @netoGanancia<0 THROW 51051,'Las salidas en efectivo superan uno de los fondos seleccionados. Incluye cierres posteriores para cubrir el faltante antes de depositar.',1;
 IF @totalDeposito<=0 THROW 51050,'El total neto a depositar debe ser mayor que cero.',1;
+{UniqueReceipt}
 INSERT dbo.FIN_DEPOSITO_LOTE(IdBanco,MontoTotal,Fecha,Comprobante,IdUsuario) VALUES(@banco,@totalDeposito,@fecha,@comprobante,@usuario);
 DECLARE @lote int=CONVERT(int,SCOPE_IDENTITY());
 INSERT dbo.FIN_DEPOSITO_LOTE_CIERRE(IdLote,IdCierreTemporal,Ventas,Capital,Ganancia,CapitalDepositado,GananciaDepositada)
@@ -156,7 +211,7 @@ SELECT @lote,@totalDeposito,@netoCapital,@netoGanancia,@ventas,@capital,@gananci
                 }
                 catch { if (transaction.Connection != null) await transaction.RollbackAsync(); throw; }
             }
-            catch (SqlException ex) when (ex.Number is 51041 or 51042 or 51043 or 51046 or 51050 or 51051) { return Conflict(new { mensaje = ex.Message }); }
+            catch (SqlException ex) when (ex.Number is 51041 or 51042 or 51043 or 51046 or 51050 or 51051 or 51521) { return Conflict(new { mensaje = ex.Message }); }
             catch (SqlException ex) { _logger.LogError(ex, "No se pudo registrar el depósito agrupado."); return StatusCode(503, new { mensaje = "No se pudo registrar el depósito. Revisa la migración y la conexión." }); }
         }
 
@@ -212,21 +267,23 @@ INSERT dbo.FIN_TRANSFERENCIA_BANCARIA(IdBancoOrigen,IdBancoDestino,Fondo,Monto,F
                 try
                 {
                     await using var command = new SqlCommand(@"
-DECLARE @banco int,@anulado bit;
-SELECT @banco=IdBanco,@anulado=Anulado FROM dbo.FIN_DEPOSITO_LOTE WITH(UPDLOCK,HOLDLOCK) WHERE IdLote=@id;
+DECLARE @banco int,@anulado bit,@directo bit,@registro datetime2(0);
+SELECT @banco=IdBanco,@anulado=Anulado,@directo=CapitalDirecto,@registro=FechaRegistro FROM dbo.FIN_DEPOSITO_LOTE WITH(UPDLOCK,HOLDLOCK) WHERE IdLote=@id;
 IF @banco IS NULL THROW 51047,'No se encontró el depósito.',1;
 IF @anulado=1 THROW 51048,'Este depósito ya fue anulado.',1;
-IF EXISTS(SELECT 1 FROM dbo.FIN_TRANSFERENCIA_BANCARIA WITH(UPDLOCK,HOLDLOCK) WHERE IdBancoOrigen=@banco OR IdBancoDestino=@banco)
+IF EXISTS(SELECT 1 FROM dbo.FIN_CONCILIACION WHERE FechaRegistro>=@registro)
+ THROW 51049,'El depósito ya fue conciliado.',1;
+IF @directo=0 AND (EXISTS(SELECT 1 FROM dbo.FIN_TRANSFERENCIA_BANCARIA WITH(UPDLOCK,HOLDLOCK) WHERE IdBancoOrigen=@banco OR IdBancoDestino=@banco)
  OR EXISTS(SELECT 1 FROM dbo.FIN_MOVIMIENTO WITH(UPDLOCK,HOLDLOCK) WHERE IdBanco=@banco AND Anulado=0)
- OR EXISTS(SELECT 1 FROM dbo.PAGO_GASTO_PERSONAL WITH(UPDLOCK,HOLDLOCK) WHERE IdBanco=@banco AND Anulado=0)
+ OR EXISTS(SELECT 1 FROM dbo.PAGO_GASTO_PERSONAL WITH(UPDLOCK,HOLDLOCK) WHERE IdBanco=@banco AND Anulado=0))
  THROW 51049,'El banco ya tiene movimientos relacionados. Registra el movimiento compensatorio en vez de anular la boleta.',1;
 UPDATE dbo.FIN_DEPOSITO_LOTE SET Anulado=1,MotivoAnulacion=@motivo,UsuarioAnulacion=@usuario,FechaAnulacion=SYSDATETIME() WHERE IdLote=@id;
 DECLARE @deficit int;
 " + FondosBancarios.Consulta + @"
-SELECT @deficit=COUNT(*) FROM Fondos WHERE Banco IS NOT NULL AND (Capital<0 OR Ganancia<0);
+SELECT @deficit=COUNT(*) FROM Fondos WHERE (Banco IS NOT NULL OR IdBanco=@banco) AND (Capital<0 OR Ganancia<0);
 IF @deficit>0 THROW 51049,'La anulación dejaría un fondo bancario negativo. Revisa las salidas que usaron la compensación.',1;", connection, (SqlTransaction)transaction);
                     command.Parameters.Add("@id", SqlDbType.Int).Value = id; command.Parameters.Add("@motivo", SqlDbType.VarChar, 250).Value = reason; command.Parameters.Add("@usuario", SqlDbType.Int).Value = UserId.Value;
-                    await command.ExecuteNonQueryAsync(); await transaction.CommitAsync(); return Ok(new { mensaje = "Depósito anulado con motivo; sus cierres quedan disponibles nuevamente." });
+                    await command.ExecuteNonQueryAsync(); await transaction.CommitAsync(); return Ok(new { mensaje = "Depósito anulado." });
                 }
                 catch { if (transaction.Connection != null) await transaction.RollbackAsync(); throw; }
             }
@@ -259,6 +316,10 @@ SELECT TOP(30) Id,Fecha,Tipo,Concepto,Monto,Banco,Detalle,Responsable,Anulado,Co
  LEFT JOIN (SELECT IdCierreTemporal,SUM(CapitalAcreditado) CapitalAcreditado,SUM(GananciaAcreditada) GananciaAcreditada FROM dbo.FIN_CIERRE_VENTA_BANCO GROUP BY IdCierreTemporal) v ON v.IdCierreTemporal=c.IdCierreTemporal
  LEFT JOIN dbo.USUARIO u ON u.IdUsuario=l.IdUsuario
  GROUP BY l.Fecha,l.Comprobante,l.MontoTotal,b.Nombre,u.NombreCompleto,l.IdLote,l.Anulado,l.MotivoAnulacion
+ UNION ALL SELECT l.IdLote,l.Fecha,CASE WHEN l.Anulado=1 THEN 'Capital anulado' ELSE 'Capital directo' END,
+ 'Boleta '+l.Comprobante,l.MontoTotal,b.Nombre,COALESCE(l.MotivoAnulacion,'Sin cierre'),u.NombreCompleto,l.Anulado,'depositos',l.Comprobante
+ FROM dbo.FIN_DEPOSITO_LOTE l JOIN dbo.FIN_BANCO_TEMPORAL b ON b.IdBanco=l.IdBanco
+ LEFT JOIN dbo.USUARIO u ON u.IdUsuario=l.IdUsuario WHERE l.CapitalDirecto=1
  UNION ALL SELECT t.IdTransferencia,t.Fecha,'Transferencia', 'Boleta '+t.Comprobante,t.Monto,bo.Nombre,CONCAT(CASE WHEN t.Fondo='Personal' THEN 'Ganancia' ELSE t.Fondo END,' · ',bo.Nombre,' → ',bd.Nombre,CASE WHEN t.AfectaSaldo=0 THEN ' · Solo auditoría, no cambia saldos' ELSE '' END),u.NombreCompleto,CAST(0 AS bit),'depositos',t.Comprobante
  FROM dbo.FIN_TRANSFERENCIA_BANCARIA t JOIN dbo.FIN_BANCO_TEMPORAL bo ON bo.IdBanco=t.IdBancoOrigen JOIN dbo.FIN_BANCO_TEMPORAL bd ON bd.IdBanco=t.IdBancoDestino LEFT JOIN dbo.USUARIO u ON u.IdUsuario=t.IdUsuario
  UNION ALL SELECT r.IdRegistro,CONVERT(date,r.FechaRegistro),'Venta por transferencia',CONCAT('Ventas del cierre #',r.IdCierreTemporal),r.Monto,b.Nombre,CONCAT('Ganancia Q ',FORMAT(r.GananciaAcreditada,'N2'),' · Capital Q ',FORMAT(r.CapitalAcreditado,'N2'),CASE WHEN r.AfectaSaldo=0 THEN ' · Ya incluida en conciliación; solo historial' ELSE ' · Aplicada al saldo del banco' END),u.NombreCompleto,CAST(0 AS bit),'depositos',CAST('' AS varchar(100))
